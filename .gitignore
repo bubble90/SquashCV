@@ -1,0 +1,15 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.python-version
+
+# macOS
+.DS_Store
+
+# Large local data
+recordings/
+out/
+
+# Downloaded Hugging Face cache inside squashkit
+squashkit/.cache/

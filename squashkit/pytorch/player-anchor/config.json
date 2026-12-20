@@ -1,0 +1,10 @@
+{
+  "contract": "player-anchor-v1",
+  "backbone": "mobilenetv4_conv_medium.e500_r256_in1k",
+  "input_w": 512,
+  "input_h": 288,
+  "stride": 4,
+  "reid_dim": 64,
+  "parameters": 7905942,
+  "license": "apache-2.0"
+}

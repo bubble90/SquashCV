@@ -1,0 +1,67 @@
+{
+  "architecture": "CourtKeypointNet",
+  "builder": "court_net.build_model(width)",
+  "width": 1.0,
+  "input_size": 480,
+  "input": "RGB, 0...1, the frame fitted inside the square without stretching, padded with grey 114/255",
+  "stride": 4,
+  "heatmap_size": 120,
+  "pad_value": 114,
+  "landmarks": [
+    "front_left",
+    "front_right",
+    "short_left_wall",
+    "short_left_outer",
+    "t_point",
+    "short_right_outer",
+    "short_right_wall",
+    "service_left_rear",
+    "service_center_rear",
+    "service_right_rear"
+  ],
+  "landmarks_m": {
+    "front_left": [
+      0.0,
+      0.0
+    ],
+    "front_right": [
+      6.4,
+      0.0
+    ],
+    "short_left_wall": [
+      0.0,
+      5.465
+    ],
+    "short_left_outer": [
+      1.625,
+      5.465
+    ],
+    "t_point": [
+      3.2,
+      5.465
+    ],
+    "short_right_outer": [
+      4.775,
+      5.465
+    ],
+    "short_right_wall": [
+      6.4,
+      5.465
+    ],
+    "service_left_rear": [
+      1.625,
+      7.115
+    ],
+    "service_center_rear": [
+      3.2,
+      7.115
+    ],
+    "service_right_rear": [
+      4.775,
+      7.115
+    ]
+  },
+  "contract": "heatmap-v1",
+  "version": "v0.1",
+  "license": "Apache-2.0"
+}

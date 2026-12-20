@@ -1,0 +1,12 @@
+{
+  "contract": "ball-heatmap-v2",
+  "width": 1.0,
+  "input_w": 960,
+  "input_h": 544,
+  "frames": 5,
+  "out_frames": 3,
+  "stride": 2,
+  "threshold": 0.5,
+  "parameters": 1469435,
+  "license": "apache-2.0"
+}
