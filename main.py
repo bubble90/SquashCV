@@ -1,5 +1,210 @@
-def main():
-    print("Hello from squash-ball-track!")
+"""
+Track a squash ball in 3D from two recordings of the same court.
+
+Usage: uv run main.py <video A> <video B> [--display] [--calibration out/calibration.json]
+       [--min-corr 0.4]
+
+Each video is tracked in its own process. This process matches the two by time, computes the 3D
+positions and writes them to out/<video A>_<video B>/.
+"""
+
+import argparse
+import json
+import signal
+import sys
+from pathlib import Path
+
+from ball_tracking.display import Display
+from ball_tracking.evaluation import save_json
+from ball_tracking.geometry import scaled_camera
+from ball_tracking.matcher import FrameDetection, match_streams
+from ball_tracking.timed_frames import tracking_size
+from ball_tracking.worker import read_results, start_worker, stop_worker
+from camera_setup import calibrate_cameras
+from camera_setup.clap_offset import find_offset_files
+
+
+def main(argv=None):
+    """
+    Run the whole program.
+
+    Arguments:
+    argv: (list[str] | None) command line arguments, or None to use sys.argv
+    """
+
+    parser = argparse.ArgumentParser(description=__doc__.strip().split("\n\n")[0])
+    parser.add_argument("a", type=Path, help="video from camera A")
+    parser.add_argument("b", type=Path, help="video from camera B")
+    parser.add_argument(
+        "--display", action="store_true", help="show the tracking while it runs"
+    )
+    parser.add_argument(
+        "--calibration",
+        type=Path,
+        help="reuse a calibration JSON file instead of clicking the court points",
+    )
+    parser.add_argument(
+        "--min-corr",
+        type=float,
+        default=0.4,
+        help="how alike the two claps must sound, from 0 to 1 (default 0.4)",
+    )
+    args = parser.parse_args(argv)
+    video_paths = {"a": args.a, "b": args.b}
+    output_folder = Path("out") / f"{args.a.stem}_{args.b.stem}"
+
+    try:
+        offset_seconds = find_offset_files(
+            args.a, args.b, min_correlation=args.min_corr
+        )
+        print(f"Clap offset (B - A): {offset_seconds:+.4f} s")
+        calibration = load_calibration(args.calibration, video_paths, output_folder)
+        tracking_sizes = {
+            video: tracking_size(path) for video, path in video_paths.items()
+        }
+        cameras = {
+            video: scaled_camera(calibration[video], tracking_sizes[video][0])
+            for video in video_paths
+        }
+        rows = track_ball(video_paths, offset_seconds, cameras, args.display)
+    except RuntimeError as error:  # no clap found, or a worker or FFmpeg failed
+        sys.exit(f"Error: {error}")
+
+    if not rows:
+        sys.exit("No frames were processed, so nothing was written")
+    save_results(output_folder, video_paths, offset_seconds, tracking_sizes, rows)
+
+
+def load_calibration(calibration_path, video_paths, output_folder):
+    """
+    Read a saved calibration, or ask the user to click the court points for a new one.
+
+    Arguments:
+    calibration_path: (Path | None) saved calibration, or None to make a new one
+    video_paths: (dict) "a" and "b" -> video file
+    output_folder: (Path) where a new calibration is written
+
+    Return:
+    (dict) "a" and "b" -> calibration of that camera
+    """
+
+    if calibration_path is None:
+        calibration_path = output_folder / "calibration.json"
+        calibrate_cameras.main(
+            [
+                str(video_paths["a"]),
+                str(video_paths["b"]),
+                "--out",
+                str(calibration_path),
+            ]
+        )
+    calibration = json.loads(calibration_path.read_text())
+    if "b" not in calibration:
+        # Camera A is saved before B is clicked, so B is missing if that was not finished
+        sys.exit(f"Error: {calibration_path} has no calibration for camera B")
+    return calibration
+
+
+def track_ball(video_paths, offset_seconds, cameras, with_display):
+    """
+    Track both videos and match them. Stops early on Ctrl+C, or on Q in the display.
+
+    Arguments:
+    video_paths: (dict) "a" and "b" -> video file
+    offset_seconds: (float) clap time in B minus clap time in A
+    cameras: (dict) "a" and "b" -> Camera at tracking resolution
+    with_display: (bool) show the tracking in a window
+
+    Return:
+    (list[BallRow]) one row per tracked frame of video A that was processed
+    """
+
+    display = Display() if with_display else None
+    workers = []
+    rows = []
+    try:
+        for path in video_paths.values():
+            workers.append(start_worker(path, with_images=with_display))
+        detections_a = read_detections(workers[0], "a", 0.0, display)
+        detections_b = read_detections(workers[1], "b", -offset_seconds, display)
+        for row in match_streams(
+            detections_a, detections_b, offset_seconds, cameras["a"], cameras["b"]
+        ):
+            rows.append(row)
+            if display is not None and not display.show_row(row):
+                print("Stopped early")
+                break
+    except KeyboardInterrupt:
+        print("Stopped early")
+    finally:
+        # A second Ctrl+C must not interrupt the cleanup or the saving that follows
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        # B's worker may still be running even at the normal end, if its video is longer
+        for process, _ in workers:
+            stop_worker(process)
+        if display is not None:
+            display.close()
+    return rows
+
+
+def read_detections(worker, video, clock_shift, display):
+    """
+    Read a worker's results for the matcher, and give the frames to the display.
+
+    Arguments:
+    worker: (tuple[Process, Queue]) output of start_worker
+    video: (str) "a" or "b"
+    clock_shift: (float) seconds to add to this video's times to get A's clock
+    display: (Display | None) the window, if there is one
+
+    Return:
+    (Iterator[FrameDetection]) one detection per frame, on the video's own clock
+    """
+
+    for time_seconds, pixel, image in read_results(*worker):
+        if display is not None:
+            display.add_frame(video, time_seconds + clock_shift, pixel, image)
+        yield FrameDetection(time_seconds, pixel)
+
+
+def save_results(output_folder, video_paths, offset_seconds, tracking_sizes, rows):
+    """
+    Write ball.json, with everything, and ball_xyz.json, with only the 3D positions.
+
+    Arguments:
+    output_folder: (Path) folder to write to
+    video_paths: (dict) "a" and "b" -> video file
+    offset_seconds: (float) clap time in B minus clap time in A
+    tracking_sizes: (dict) "a" and "b" -> width and height of the tracked frames
+    rows: (list[BallRow]) output of track_ball
+    """
+
+    results = {
+        "videos": {video: str(path) for video, path in video_paths.items()},
+        "offset_seconds": offset_seconds,
+        "tracking_size": tracking_sizes,
+        "rows": [
+            {
+                "t": row.time_seconds,
+                "xyz_m": row.position_m,
+                "pixel_a": row.pixel_a,
+                "pixel_b": row.pixel_b,
+                "status": row.status,
+            }
+            for row in rows
+        ],
+    }
+    positions = []
+    for row in rows:
+        if row.position_m is not None:
+            x, y, z = row.position_m
+            positions.append({"t": row.time_seconds, "x": x, "y": y, "z": z})
+
+    save_json(output_folder / "ball.json", results)
+    save_json(output_folder / "ball_xyz.json", positions)
+    print(
+        f"Wrote {output_folder}: {len(rows)} frames, {len(positions)} with a 3D position"
+    )
 
 
 if __name__ == "__main__":
