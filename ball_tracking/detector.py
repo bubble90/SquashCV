@@ -9,6 +9,7 @@ from itertools import batched
 import numpy as np
 from PIL import Image
 
+from ball_tracking.detections import Detection
 from ball_tracking.frames import SQUASHKIT
 
 # isort: split
@@ -16,8 +17,9 @@ from ball_tracking.frames import SQUASHKIT
 from ball_net import to_canvas
 from decoding import peaks
 
-# Weaker detections are ignored
-MIN_SCORE = 0.6
+# Weaker detections are ignored. Most of those below CONFIDENT_SCORE are not the ball, but the
+# tracker can use them where the other camera is confident.
+MIN_SCORE = 0.25
 
 # Frames the model gives a heatmap for in one run
 FRAMES_PER_RUN = 3
@@ -94,7 +96,7 @@ def find_ball(frames, run_model):
     run_model: (Callable) a function from load_model
 
     Return:
-    (Iterator[tuple]) each TimedFrame with the (x, y) pixel of its ball, or None if not found
+    (Iterator[tuple]) each TimedFrame with its detections, a tuple[Detection, ...], strongest first
     """
 
     windows = model_windows(frames)
@@ -105,7 +107,7 @@ def find_ball(frames, run_model):
             next_window = executor.submit(next, windows, None)
             window_frames, canvases = window
             for frame, heatmap in zip(window_frames, run_model(canvases)):
-                yield frame, best_detection(heatmap, frame.image)
+                yield frame, read_detections(heatmap, frame.image)
 
 
 def model_windows(frames):
@@ -137,21 +139,21 @@ def model_windows(frames):
         group = next_group
 
 
-def best_detection(heatmap, image):
+def read_detections(heatmap, image):
     """
-    Read the strongest detection from a heatmap.
+    Read the detections from a heatmap.
 
     Arguments:
     heatmap: (np.ndarray) the model's output for one frame
     image: (np.ndarray) that frame
 
     Return:
-    (tuple[float, float] | None) (x, y) pixel in the frame, or None if the score is too low
+    (tuple[Detection, ...]) those of at least MIN_SCORE, strongest first, in pixels of the frame
     """
 
     height, width = image.shape[:2]
-    detections = peaks(heatmap, width, height)
-    if not detections or detections[0][2] < MIN_SCORE:
-        return None
-    x, y, _ = detections[0]
-    return x, y
+    kept = []
+    for x, y, score in peaks(heatmap, width, height):
+        if score >= MIN_SCORE:
+            kept.append(Detection((x, y), score))
+    return tuple(kept)

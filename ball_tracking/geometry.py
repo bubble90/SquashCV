@@ -1,5 +1,5 @@
 """
-Two-camera geometry: camera scaling, epipolar lines, path crossings and triangulation.
+Two-camera geometry: camera scaling, epipolar lines, lines of sight and triangulation.
 Court coordinates are in metres from the back-left floor corner: x right, y to the front wall, z up.
 A world point X maps into a camera as R @ X + t. Pixels are at tracking resolution.
 """
@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from camera_setup.calibrate_cameras import COURT_LENGTH, COURT_WIDTH
+from camera_setup.calibrate_cameras import COURT_LENGTH, COURT_WIDTH, project
 
 # Starting values, not tested on real footage
 
@@ -97,29 +97,41 @@ def epipolar_line(fundamental, pixel):
     return line / math.hypot(line[0], line[1])
 
 
-def cross_line(line, start_pixel, end_pixel):
+def sight_line(camera, pixel):
     """
-    Find where the straight path between two pixels crosses a line.
+    Find the line in the court on which a camera sees a pixel.
 
     Arguments:
-    line: (np.ndarray) (a, b, c) from epipolar_line
-    start_pixel: (tuple[float, float]) start of the path
-    end_pixel: (tuple[float, float]) end of the path
+    camera: (Camera) the camera
+    pixel: (tuple[float, float]) (x, y) in its picture
 
     Return:
-    (tuple[float, float] | None) fraction along the path (0 to 1) and crossing angle in degrees
-    (0 to 90), or None if they do not cross
+    (tuple[np.ndarray, np.ndarray]) position of the camera in metres, and direction of length 1
     """
 
-    start_distance = line[0] * start_pixel[0] + line[1] * start_pixel[1] + line[2]
-    end_distance = line[0] * end_pixel[0] + line[1] * end_pixel[1] + line[2]
-    if start_distance * end_distance > 0 or start_distance == end_distance:
-        return None
-    distance_change = float(abs(end_distance - start_distance))
-    path_length = math.dist(start_pixel, end_pixel)
-    # Rounding can put the ratio just above 1 for a perpendicular path
-    angle_degrees = math.degrees(math.asin(min(1.0, distance_change / path_length)))
-    return float(abs(start_distance)) / distance_change, angle_degrees
+    origin = -camera.rotation.T @ camera.translation
+    direction = camera.rotation.T @ np.linalg.solve(
+        camera.intrinsics, [pixel[0], pixel[1], 1.0]
+    )
+    return origin, direction / np.linalg.norm(direction)
+
+
+def project_to_pixel(camera, position_m):
+    """
+    Find where a camera sees a court position.
+
+    Arguments:
+    camera: (Camera) the camera
+    position_m: (np.ndarray) [x, y, z] in metres
+
+    Return:
+    (tuple[float, float]) (x, y) pixel, which can be outside the picture
+    """
+
+    x, y = project(
+        np.array([position_m]), camera.intrinsics, camera.rotation, camera.translation
+    )[0]
+    return float(x), float(y)
 
 
 def triangulate(camera_a, camera_b, pixel_a, pixel_b):
