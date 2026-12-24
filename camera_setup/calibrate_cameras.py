@@ -1,7 +1,7 @@
 """
 Find the intrinsics and extrinsics of two cameras from hand-labelled squash court points.
 
-Usage: uv run calibrate_cameras.py <camera A file> <camera B file>
+Usage: uv run camera_setup/calibrate_cameras.py <camera A file> <camera B file>
 
 Each file is a video or an image of the empty court. For each camera a window pops up
 and asks for 17 points: the T, and these 8 on each side of the court:

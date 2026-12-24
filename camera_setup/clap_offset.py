@@ -1,8 +1,7 @@
-#!/usr/bin/env python3
 """
 Find the time offset between two recordings from a shared clap.
 
-Usage: python clap_offset.py <recording A> <recording B>
+Usage: uv run camera_setup/clap_offset.py <recording A> <recording B>
 
 Offset = clap time in B - clap time in A, each measured from the start of its
 own stream. Positive means the clap happens later in B (i.e. B started first).
