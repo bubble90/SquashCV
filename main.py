@@ -2,7 +2,7 @@
 Track a squash ball in 3D from two recordings of the same court.
 
 Usage: uv run main.py <video A> <video B> [--display] [--calibration out/calibration.json]
-       [--min-corr 0.4]
+       [--offset 28.62]
 
 Each video is tracked in its own process. This process matches the two by time, computes the 3D
 positions and writes them to out/<video A>_<video B>/.
@@ -14,11 +14,12 @@ import signal
 import sys
 from pathlib import Path
 
+from ball_tracking.detections import FrameDetections, confident_pixel
 from ball_tracking.display import Display
 from ball_tracking.evaluation import save_json
 from ball_tracking.geometry import scaled_camera
-from ball_tracking.matcher import FrameDetection, match_streams
 from ball_tracking.timed_frames import tracking_size
+from ball_tracking.tracker import track_streams
 from ball_tracking.worker import read_results, start_worker, stop_worker
 from camera_setup import calibrate_cameras
 from camera_setup.clap_offset import find_offset_files
@@ -44,20 +45,20 @@ def main(argv=None):
         help="reuse a calibration JSON file instead of clicking the court points",
     )
     parser.add_argument(
-        "--min-corr",
+        "--offset",
         type=float,
-        default=0.4,
-        help="how alike the two claps must sound, from 0 to 1 (default 0.4)",
+        help="seconds that B started recording before A (negative if A started first), "
+        "instead of finding it from the sound",
     )
     args = parser.parse_args(argv)
     video_paths = {"a": args.a, "b": args.b}
     output_folder = Path("out") / f"{args.a.stem}_{args.b.stem}"
 
     try:
-        offset_seconds = find_offset_files(
-            args.a, args.b, min_correlation=args.min_corr
-        )
-        print(f"Clap offset (B - A): {offset_seconds:+.4f} s")
+        offset_seconds = args.offset
+        if offset_seconds is None:
+            offset_seconds = find_offset_files(args.a, args.b)
+        print(f"Offset (B - A): {offset_seconds:+.3f} s")
         calibration = load_calibration(args.calibration, video_paths, output_folder)
         tracking_sizes = {
             video: tracking_size(path) for video, path in video_paths.items()
@@ -67,7 +68,7 @@ def main(argv=None):
             for video in video_paths
         }
         rows = track_ball(video_paths, offset_seconds, cameras, args.display)
-    except RuntimeError as error:  # no clap found, or a worker or FFmpeg failed
+    except RuntimeError as error:  # no clear offset, or a worker or FFmpeg failed
         sys.exit(f"Error: {error}")
 
     if not rows:
@@ -111,7 +112,7 @@ def track_ball(video_paths, offset_seconds, cameras, with_display):
 
     Arguments:
     video_paths: (dict) "a" and "b" -> video file
-    offset_seconds: (float) clap time in B minus clap time in A
+    offset_seconds: (float) time of a sound in B minus its time in A
     cameras: (dict) "a" and "b" -> Camera at tracking resolution
     with_display: (bool) show the tracking in a window
 
@@ -127,7 +128,7 @@ def track_ball(video_paths, offset_seconds, cameras, with_display):
             workers.append(start_worker(path, with_images=with_display))
         detections_a = read_detections(workers[0], "a", 0.0, display)
         detections_b = read_detections(workers[1], "b", -offset_seconds, display)
-        for row in match_streams(
+        for row in track_streams(
             detections_a, detections_b, offset_seconds, cameras["a"], cameras["b"]
         ):
             rows.append(row)
@@ -149,7 +150,7 @@ def track_ball(video_paths, offset_seconds, cameras, with_display):
 
 def read_detections(worker, video, clock_shift, display):
     """
-    Read a worker's results for the matcher, and give the frames to the display.
+    Read a worker's results for the tracker, and give the frames to the display.
 
     Arguments:
     worker: (tuple[Process, Queue]) output of start_worker
@@ -158,13 +159,14 @@ def read_detections(worker, video, clock_shift, display):
     display: (Display | None) the window, if there is one
 
     Return:
-    (Iterator[FrameDetection]) one detection per frame, on the video's own clock
+    (Iterator[FrameDetections]) the detections of every frame, on the video's own clock
     """
 
-    for time_seconds, pixel, image in read_results(*worker):
+    for time_seconds, detections, image in read_results(*worker):
         if display is not None:
+            pixel = confident_pixel(detections)
             display.add_frame(video, time_seconds + clock_shift, pixel, image)
-        yield FrameDetection(time_seconds, pixel)
+        yield FrameDetections(time_seconds, detections)
 
 
 def save_results(output_folder, video_paths, offset_seconds, tracking_sizes, rows):
@@ -174,7 +176,7 @@ def save_results(output_folder, video_paths, offset_seconds, tracking_sizes, row
     Arguments:
     output_folder: (Path) folder to write to
     video_paths: (dict) "a" and "b" -> video file
-    offset_seconds: (float) clap time in B minus clap time in A
+    offset_seconds: (float) time of a sound in B minus its time in A
     tracking_sizes: (dict) "a" and "b" -> width and height of the tracked frames
     rows: (list[BallRow]) output of track_ball
     """
