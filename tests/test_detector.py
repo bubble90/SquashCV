@@ -6,7 +6,6 @@ import numpy as np
 import pytest
 
 from ball_tracking import detector
-from ball_tracking.detections import Detection
 from ball_tracking.detector import (
     MIN_SCORE,
     find_ball,
@@ -82,9 +81,8 @@ def test_all_detections_above_the_limit_are_given_strongest_first():
         for row, score in ((150, 0.3), (50, 0.9), (100, MIN_SCORE - 0.01))
     )
     first, second = detector.read_detections(weak + strong + too_weak, image)
-    assert first == Detection(
-        pytest.approx((101, 101), abs=0.1), pytest.approx(0.9, abs=0.01)
-    )
+    assert first.pixel == pytest.approx((101, 101), abs=0.1)
+    assert first.score == pytest.approx(0.9, abs=0.01)
     assert second.pixel == pytest.approx((301, 301), abs=0.1)
     assert detector.read_detections(np.zeros((272, 480), np.float32), image) == ()
 

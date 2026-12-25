@@ -3,6 +3,7 @@ Find the ball in every frame of a video with SquashKit's ball-v2 model.
 The model sees five consecutive frames and gives a heatmap for each of the middle three.
 """
 
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from itertools import batched
 
@@ -11,6 +12,7 @@ from PIL import Image
 
 from ball_tracking.detections import Detection
 from ball_tracking.frames import SQUASHKIT
+from ball_tracking.timed_frames import TimedFrame
 
 # isort: split
 # SquashKit modules, which can only be imported after ball_tracking.frames
@@ -26,8 +28,11 @@ FRAMES_PER_RUN = 3
 
 COREML_INPUTS = ("frame_m2", "frame_m1", "frame_0", "frame_p1", "frame_p2")
 
+# Turns five canvases from to_canvas into three heatmaps
+type BallModel = Callable[[Sequence[np.ndarray]], np.ndarray]
 
-def load_model():
+
+def load_model() -> BallModel:
     """
     Load the ball model, with Core ML if possible and ONNX Runtime otherwise.
 
@@ -45,7 +50,7 @@ def load_model():
     return run_model
 
 
-def load_coreml_model():
+def load_coreml_model() -> BallModel:
     """
     Load the Core ML version of the ball model.
 
@@ -57,7 +62,7 @@ def load_coreml_model():
 
     model = MLModel(str(SQUASHKIT / "ball-v2.mlpackage"))
 
-    def run_model(canvases):
+    def run_model(canvases: Sequence[np.ndarray]) -> np.ndarray:
         images = [Image.fromarray(canvas.transpose(1, 2, 0)) for canvas in canvases]
         heatmaps = model.predict(dict(zip(COREML_INPUTS, images)))["heatmaps"]
         return heatmaps[0].astype(np.float32)
@@ -67,7 +72,7 @@ def load_coreml_model():
     return run_model
 
 
-def load_onnx_model():
+def load_onnx_model() -> BallModel:
     """
     Load the ONNX version of the ball model.
 
@@ -79,14 +84,16 @@ def load_onnx_model():
 
     model = session(SQUASHKIT / "ball-v2.onnx")
 
-    def run_model(canvases):
+    def run_model(canvases: Sequence[np.ndarray]) -> np.ndarray:
         frames = np.concatenate(canvases)[None].astype(np.float32) / 255
         return model.run(["heatmaps"], {"frames": frames})[0][0].astype(np.float32)
 
     return run_model
 
 
-def find_ball(frames, run_model):
+def find_ball(
+    frames: Iterable[TimedFrame], run_model: BallModel
+) -> Iterator[tuple[TimedFrame, tuple[Detection, ...]]]:
     """
     Find the ball in every frame.
 
@@ -101,15 +108,17 @@ def find_ball(frames, run_model):
     windows = model_windows(frames)
     # A thread decodes and resizes the next frames while the model runs on the current ones
     with ThreadPoolExecutor(max_workers=1) as executor:
-        next_window = executor.submit(next, windows, None)
+        next_window = executor.submit(lambda: next(windows, None))
         while (window := next_window.result()) is not None:
-            next_window = executor.submit(next, windows, None)
+            next_window = executor.submit(lambda: next(windows, None))
             window_frames, canvases = window
             for frame, heatmap in zip(window_frames, run_model(canvases)):
                 yield frame, read_detections(heatmap, frame.image)
 
 
-def model_windows(frames):
+def model_windows(
+    frames: Iterable[TimedFrame],
+) -> Iterator[tuple[tuple[TimedFrame, ...], list[np.ndarray]]]:
     """
     Arrange frames into the five-frame inputs of the model.
 
@@ -138,7 +147,7 @@ def model_windows(frames):
         group = next_group
 
 
-def read_detections(heatmap, image):
+def read_detections(heatmap: np.ndarray, image: np.ndarray) -> tuple[Detection, ...]:
     """
     Read the detections from a heatmap.
 

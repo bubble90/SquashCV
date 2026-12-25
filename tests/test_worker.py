@@ -66,7 +66,9 @@ def test_two_workers_send_every_tracked_frame_in_order(video):
         for _, (detection,), _ in results:
             assert detection.pixel == pytest.approx((962, 541), abs=1)
     assert all(image is None for _, _, image in without_images)
-    assert {image.shape for _, _, image in with_images} == {(360, 640, 3)}
+    for _, _, image in with_images:
+        assert image is not None
+        assert image.shape == (360, 640, 3)
 
 
 def test_small_images_are_in_opencv_colour_order():

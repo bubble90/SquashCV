@@ -1,6 +1,7 @@
 import json
 import sys
 import types
+from pathlib import Path
 
 import cv2 as cv
 import numpy as np
@@ -100,7 +101,7 @@ def test_predict_puts_results_on_the_centre_frame_of_each_shot(monkeypatch):
         monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.setattr(cv, "imread", lambda path: int(path))
 
-    result = evaluate_ball.predict([str(i) for i in range(13)])
+    result = evaluate_ball.predict([Path(str(i)) for i in range(13)])
 
     centres = [2, 3, 4, 9, 10]
     for i in range(13):

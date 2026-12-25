@@ -8,13 +8,15 @@ Rows come out about two seconds after their frame is read, because both steps lo
 
 import math
 from collections import deque
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from itertools import chain, pairwise
 
 import numpy as np
 
-from ball_tracking.geometry import project_to_pixel, sight_line
-from ball_tracking.matcher import BallPair, match_frames
+from ball_tracking.detections import FrameDetections
+from ball_tracking.geometry import Camera, project_to_pixel, sight_line
+from ball_tracking.matcher import BallPair, MatchedFrame, match_frames
 from ball_tracking.path_filling import fill_path
 
 # Longest time without a pair that is filled in.
@@ -67,7 +69,13 @@ class PathNode:
     previous: PathNode | None = field(default=None, repr=False)
 
 
-def track_streams(detections_a, detections_b, offset_seconds, camera_a, camera_b):
+def track_streams(
+    detections_a: Iterable[FrameDetections],
+    detections_b: Iterable[FrameDetections],
+    offset_seconds: float,
+    camera_a: Camera,
+    camera_b: Camera,
+) -> Iterator[BallRow]:
     """
     Track the ball in two streams of detections.
 
@@ -88,7 +96,9 @@ def track_streams(detections_a, detections_b, offset_seconds, camera_a, camera_b
     return fill_gaps(choose_path(frames), camera_a, camera_b)
 
 
-def choose_path(frames):
+def choose_path(
+    frames: Iterable[MatchedFrame],
+) -> Iterator[tuple[MatchedFrame, BallPair | None]]:
     """
     Choose which pair of every frame is the ball.
 
@@ -100,7 +110,7 @@ def choose_path(frames):
     """
 
     # The newest frames with their nodes, oldest first
-    window = deque()
+    window: deque[tuple[MatchedFrame, list[PathNode]]] = deque()
     last_chosen = None
     # None marks the end, where every frame left in the window is settled
     for frame in chain(frames, [None]):
@@ -124,7 +134,9 @@ def choose_path(frames):
                 yield settled_frame, chosen.pair
 
 
-def extend_best_path(time_seconds, pair, earlier_nodes):
+def extend_best_path(
+    time_seconds: float, pair: BallPair, earlier_nodes: Iterable[PathNode]
+) -> PathNode:
     """
     Find the best path that a pair can continue.
 
@@ -154,7 +166,9 @@ def extend_best_path(time_seconds, pair, earlier_nodes):
     return PathNode(time_seconds, pair, best_score + pair.score, best_previous)
 
 
-def settle_oldest_frame(window, last_chosen):
+def settle_oldest_frame(
+    window: deque[tuple[MatchedFrame, list[PathNode]]], last_chosen: PathNode | None
+) -> tuple[MatchedFrame, PathNode | None]:
     """
     Remove the oldest frame and choose its node, from the best path through the window.
 
@@ -194,7 +208,7 @@ def settle_oldest_frame(window, last_chosen):
     return oldest_frame, node
 
 
-def path_start(node):
+def path_start(node: PathNode) -> PathNode:
     """
     Follow a path back to its first node that is still remembered.
     """
@@ -207,7 +221,11 @@ def path_start(node):
 # Filling the gaps
 
 
-def fill_gaps(chosen_frames, camera_a, camera_b):
+def fill_gaps(
+    chosen_frames: Iterable[tuple[MatchedFrame, BallPair | None]],
+    camera_a: Camera,
+    camera_b: Camera,
+) -> Iterator[BallRow]:
     """
     Turn chosen pairs into rows, and estimate the positions between them in short gaps.
 
@@ -220,9 +238,10 @@ def fill_gaps(chosen_frames, camera_a, camera_b):
     """
 
     # Two rows on each side of a gap show how fast the ball enters and leaves it
-    rows_before = deque(maxlen=2)
-    gap = []
-    end = (None, None)
+    rows_before: deque[BallRow] = deque(maxlen=2)
+    gap: list[MatchedFrame] = []
+    # Follows the last frame, so that every frame has a next one
+    end = (MatchedFrame(math.inf), None)
     for (frame, pair), (next_frame, next_pair) in pairwise(chain(chosen_frames, [end])):
         if pair is None:
             gap.append(frame)
@@ -252,7 +271,13 @@ def fill_gaps(chosen_frames, camera_a, camera_b):
     yield from map(empty_row, gap)
 
 
-def fill_gap(rows_before, gap, rows_after, camera_a, camera_b):
+def fill_gap(
+    rows_before: Sequence[BallRow],
+    gap: list[MatchedFrame],
+    rows_after: Sequence[BallRow],
+    camera_a: Camera,
+    camera_b: Camera,
+) -> list[BallRow]:
     """
     Estimate the positions in a gap.
 
@@ -291,7 +316,7 @@ def fill_gap(rows_before, gap, rows_after, camera_a, camera_b):
     ]
 
 
-def measured_row(frame, pair):
+def measured_row(frame: MatchedFrame, pair: BallPair) -> BallRow:
     """
     Make the row of a frame with a chosen pair.
     """
@@ -301,7 +326,7 @@ def measured_row(frame, pair):
     )
 
 
-def empty_row(frame):
+def empty_row(frame: MatchedFrame) -> BallRow:
     """
     Make the row of a frame without a position.
     """

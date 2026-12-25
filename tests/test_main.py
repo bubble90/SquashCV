@@ -42,6 +42,7 @@ def film_video(path, camera, clock_shift, hidden=(0.0, 0.0)):
     command += ["-i", "-", "-i", str(sound_path), "-c:a", "pcm_s16le"]
     command += ["-c:v", "libx264", "-crf", "8", "-pix_fmt", "yuv420p", str(path)]
     ffmpeg = subprocess.Popen(command, stdin=subprocess.PIPE)
+    assert ffmpeg.stdin is not None  # because of PIPE
     for index in range(round(VIDEO_SECONDS * 60)):
         image = np.full((VIDEO_HEIGHT, VIDEO_WIDTH, 3), 40, np.uint8)
         time_seconds = index / 60 - clock_shift

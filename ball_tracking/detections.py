@@ -2,6 +2,7 @@
 What the ball detector reports for one video frame.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 # From this score a detection is trusted without support from the other camera
@@ -28,7 +29,7 @@ class FrameDetections:
     detections: tuple[Detection, ...] = ()
 
 
-def confident_pixel(detections):
+def confident_pixel(detections: Sequence[Detection]) -> tuple[float, float] | None:
     """
     Find where the detector is confident that the ball is.
 

@@ -15,8 +15,10 @@ Press u for a ball lying dead on the floor: the pipeline drops it on purpose.
 import argparse
 import json
 from pathlib import Path
+from typing import Any
 
 import cv2 as cv
+import numpy as np
 
 from ball_tracking.evaluation import UNSURE, clip_frames, save_json
 from ball_tracking.frames import evaluation_folder, load_frames
@@ -28,12 +30,17 @@ PANEL_WIDTH = 2 * ZOOM_RADIUS * ZOOM
 CAPTION_HEIGHT = 32
 
 
-def display_scale(width, height):
+def display_scale(width: int, height: int) -> float:
     """Fit landscape and portrait frames on a laptop screen."""
     return min(MAX_WIDTH / width, MAX_HEIGHT / height)
 
 
-def draw(image, label, cursor, caption):
+def draw(
+    image: np.ndarray,
+    label: list[int] | str | None,
+    cursor: tuple[int, int],
+    caption: str,
+) -> np.ndarray:
     """The frame with its saved label, plus a magnifier and caption beside it.
 
     Nothing covers the frame, so the ball can never be hidden. The frame stays at
@@ -46,7 +53,9 @@ def draw(image, label, cursor, caption):
     if isinstance(label, list):
         cv.circle(canvas, label, 12, (0, 255, 0), 1)
     x, y = cursor
-    padded = cv.copyMakeBorder(image, *[ZOOM_RADIUS] * 4, cv.BORDER_CONSTANT)
+    padded = cv.copyMakeBorder(
+        image, ZOOM_RADIUS, ZOOM_RADIUS, ZOOM_RADIUS, ZOOM_RADIUS, cv.BORDER_CONSTANT
+    )
     crop = padded[y : y + 2 * ZOOM_RADIUS, x : x + 2 * ZOOM_RADIUS]
     loupe = cv.resize(crop, None, fx=ZOOM, fy=ZOOM, interpolation=cv.INTER_NEAREST)
     size = loupe.shape[0]
@@ -57,14 +66,16 @@ def draw(image, label, cursor, caption):
     return canvas
 
 
-def label(files, frames, data, path):
+def label(
+    files: list[Path], frames: list[int], data: dict[str, Any], path: Path
+) -> None:
     """Run the labelling window until every frame is seen or the user quits."""
     labels = data["labels"]
     todo = [i for i, frame in enumerate(frames) if str(frame) not in labels]
     position = todo[0] if todo else 0
-    state = {"cursor": (0, 0), "click": None, "shape": (0, 0)}
+    state: dict[str, Any] = {"cursor": (0, 0), "shape": (0, 0)}
 
-    def mouse(event, x, y, *_):
+    def mouse(event: int, x: int, y: int, *_: Any) -> None:
         height, width = state["shape"]
         # Ignore the magnifier, the caption and drags outside the window.
         if not (0 <= x < width and 0 <= y < height):
@@ -81,6 +92,8 @@ def label(files, frames, data, path):
         frame = frames[position]
         if shown != frame:
             full = cv.imread(str(files[frame]))
+            if full is None:
+                raise SystemExit(f"Could not read {files[frame]}")
             scale = display_scale(full.shape[1], full.shape[0])
             image = cv.resize(
                 full, None, fx=scale, fy=scale, interpolation=cv.INTER_AREA
@@ -96,7 +109,7 @@ def label(files, frames, data, path):
         )
         cv.imshow(window, draw(image, marker, state["cursor"], caption))
         key = cv.waitKey(20) & 0xFF
-        click, state["click"] = state["click"], None
+        click = state.pop("click", None)
         if click or key in (ord("n"), ord("u")):
             if click:
                 labels[str(frame)] = [round(v / scale, 1) for v in click]
@@ -113,7 +126,7 @@ def label(files, frames, data, path):
     cv.destroyAllWindows()
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("video", type=Path)
     parser.add_argument("--start", type=float, default=0)

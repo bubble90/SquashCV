@@ -35,7 +35,9 @@ import argparse
 import itertools
 import json
 import sys
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
@@ -66,13 +68,20 @@ MAX_POINT_FRACTION = 0.02
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
 
 
+# Point name -> what to click, and its (x, y, z) in metres
+type CourtPoints = dict[str, tuple[str, tuple[float, float, float]]]
+
+# Point name -> labelled (x, y) in image pixels
+type Clicks = dict[str, tuple[float, float]]
+
+
 class CalibrationError(RuntimeError):
     """
     Raised when a camera cannot be calibrated from the labelled points.
     """
 
 
-def court_points(tin_height=TIN_HEIGHT):
+def court_points(tin_height: float = TIN_HEIGHT) -> CourtPoints:
     """
     Build the points to label, in the order they are asked for.
 
@@ -83,7 +92,7 @@ def court_points(tin_height=TIN_HEIGHT):
     (dict) point name -> (what to click, (x, y, z) in metres)
     """
 
-    points = {}
+    points: CourtPoints = {}
     for side, x in (("left", 0.0), ("right", COURT_WIDTH)):
         label = side.upper()
         points[f"{side}_back_corner"] = (
@@ -133,7 +142,7 @@ def court_points(tin_height=TIN_HEIGHT):
     return points
 
 
-def load_frame(file_path, time_seconds=0.0):
+def load_frame(file_path: Path, time_seconds: float = 0.0) -> np.ndarray:
     """
     Read an image, or one frame of a video.
 
@@ -164,7 +173,9 @@ def load_frame(file_path, time_seconds=0.0):
 # --------------------------------------------------------------------------
 
 
-def draw_court_guide(points, size):
+def draw_court_guide(
+    points: CourtPoints, size: tuple[int, int]
+) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     """
     Draw a 3D court seen from above and behind the back wall, to show where the points are.
 
@@ -186,7 +197,7 @@ def draw_court_guide(points, size):
     focal = 1.38 * width
     k = np.array([[focal, 0, (width - 1) / 2], [0, focal, (height - 1) / 2], [0, 0, 1]])
 
-    def to_pixels(world):
+    def to_pixels(world: Sequence[Sequence[float]]) -> np.ndarray:
         return project(np.array(world, dtype=float), k, rotation, -rotation @ position)
 
     # Drawn at 4 times the size and then shrunk, which gives smooth edges
@@ -195,7 +206,9 @@ def draw_court_guide(points, size):
         (height * enlargement, width * enlargement, 3), (45, 32, 24), np.uint8
     )
 
-    def fill(colour, *corners):
+    def fill(
+        colour: tuple[int, int, int], *corners: tuple[float, float, float]
+    ) -> None:
         pixels = (to_pixels(corners) + 0.5) * enlargement - 0.5
         cv2.fillPoly(guide, [pixels.round().astype(np.int32)], colour)
 
@@ -279,7 +292,7 @@ class PointPicker:
     CAPTION_HEIGHT = 60
     MIN_WINDOW_WIDTH = 900  # room for the caption beside an upright image
 
-    def __init__(self, image, points, title):
+    def __init__(self, image: np.ndarray, points: CourtPoints, title: str) -> None:
         """
         Arguments:
         image: (np.ndarray) BGR image to label
@@ -291,7 +304,7 @@ class PointPicker:
         self.points = points
         self.names = list(points)
         self.title = title
-        self.clicks = {}  # point name -> (x, y) in image pixels
+        self.clicks: Clicks = {}  # point name -> (x, y) in image pixels
         self.index = 0  # which point is being asked for
         self.cursor = (0, 0)  # in view pixels
         height, width = image.shape[:2]
@@ -302,15 +315,18 @@ class PointPicker:
             points, (self.MAGNIFIER_SIZE, self.GUIDE_HEIGHT)
         )
 
-    def cursor_pixel(self):
+    def cursor_pixel(self) -> tuple[float, float]:
         """
         Return the (x, y) image pixel under the cursor. Pixel centres are at whole numbers, as
         OpenCV expects.
         """
 
-        return tuple((v + 0.5) / self.scale - 0.5 for v in self.cursor)
+        x, y = ((v + 0.5) / self.scale - 0.5 for v in self.cursor)
+        return x, y
 
-    def on_mouse(self, event, x, y, flags=0, param=None):
+    def on_mouse(
+        self, event: int, x: int, y: int, flags: int = 0, param: Any = None
+    ) -> None:
         """
         Move the magnifier with the cursor, and label the current point on a click.
         """
@@ -323,7 +339,7 @@ class PointPicker:
             self.clicks[self.names[self.index]] = self.cursor_pixel()
             self.index += 1
 
-    def skip(self):
+    def skip(self) -> None:
         """
         Leave the current point unlabelled, for a point that is out of view.
         """
@@ -331,7 +347,7 @@ class PointPicker:
         if self.index < len(self.names):
             self.index += 1
 
-    def undo(self):
+    def undo(self) -> None:
         """
         Go back to the previous point and remove its label.
         """
@@ -340,7 +356,7 @@ class PointPicker:
             self.index -= 1
             self.clicks.pop(self.names[self.index], None)
 
-    def draw_magnifier(self):
+    def draw_magnifier(self) -> np.ndarray:
         """
         Enlarge the image around the cursor. It is cut from the full resolution image without
         any labels, so it shows more detail than the view and nothing is hidden.
@@ -364,7 +380,7 @@ class PointPicker:
             )
         return magnifier
 
-    def draw_guide(self):
+    def draw_guide(self) -> np.ndarray:
         """
         Draw the court with a target on the point to click, and a dot on those already labelled.
 
@@ -384,7 +400,9 @@ class PointPicker:
                 cv2.circle(guide, (x, y), 4 + extra // 2, colour, -1, cv2.LINE_AA)
         return guide
 
-    def draw_label(self, view, number, pixel):
+    def draw_label(
+        self, view: np.ndarray, number: int, pixel: tuple[float, float]
+    ) -> None:
         """
         Draw a labelled point as a numbered ring. The black outline keeps it visible on any
         background, and the ring leaves the labelled spot itself in sight.
@@ -413,7 +431,7 @@ class PointPicker:
                 cv2.LINE_AA,
             )
 
-    def render(self):
+    def render(self) -> np.ndarray:
         """
         Draw the window: the labelled image, with the magnifier and the guide beside it and a
         caption below.
@@ -468,7 +486,7 @@ class PointPicker:
         )
         return window
 
-    def run(self):
+    def run(self) -> Clicks:
         """
         Show the window until every point is labelled or skipped, and accepted.
 
@@ -504,7 +522,7 @@ class PointPicker:
 # --------------------------------------------------------------------------
 
 
-def normalising_transform(points):
+def normalising_transform(points: np.ndarray) -> np.ndarray:
     """
     Build the transform that centres points on 0 with a mean distance of sqrt(dimensions).
 
@@ -526,7 +544,7 @@ def normalising_transform(points):
     return transform
 
 
-def solve_dlt(world, pixels):
+def solve_dlt(world: np.ndarray, pixels: np.ndarray) -> np.ndarray:
     """
     Find the projection matrix with the normalised Direct Linear Transform.
 
@@ -570,7 +588,9 @@ def solve_dlt(world, pixels):
     return projection
 
 
-def decompose_projection(projection):
+def decompose_projection(
+    projection: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Split a projection matrix into K [R | t] with an RQ decomposition.
 
@@ -590,7 +610,9 @@ def decompose_projection(projection):
     return k / k[2, 2], rotation, translation
 
 
-def project(world, k, rotation, translation):
+def project(
+    world: np.ndarray, k: np.ndarray, rotation: np.ndarray, translation: np.ndarray
+) -> np.ndarray:
     """
     Project court points into the image.
 
@@ -606,7 +628,13 @@ def project(world, k, rotation, translation):
     return camera[:, :2] / camera[:, 2:]
 
 
-def rms_error(world, pixels, k, rotation, translation):
+def rms_error(
+    world: np.ndarray,
+    pixels: np.ndarray,
+    k: np.ndarray,
+    rotation: np.ndarray,
+    translation: np.ndarray,
+) -> float:
     """
     Return the RMS distance in pixels between labelled and reprojected points.
     """
@@ -615,7 +643,9 @@ def rms_error(world, pixels, k, rotation, translation):
     return float(np.sqrt((residuals**2).sum(axis=1).mean()))
 
 
-def solve_pnp(world, pixels, k):
+def solve_pnp(
+    world: np.ndarray, pixels: np.ndarray, k: np.ndarray
+) -> tuple[np.ndarray, np.ndarray] | None:
     """
     Find the camera pose for a known K.
 
@@ -633,7 +663,9 @@ def solve_pnp(world, pixels, k):
     return rotation, translation
 
 
-def calibrate(world, pixels, image_size):
+def calibrate(
+    world: np.ndarray, pixels: np.ndarray, image_size: tuple[int, int]
+) -> dict[str, Any]:
     """
     Find K, R and t of one camera with DLT followed by solvePnP.
 
@@ -652,12 +684,12 @@ def calibrate(world, pixels, image_size):
     )
     width, height = image_size
 
-    def intrinsics(focal):
+    def intrinsics(focal: float) -> np.ndarray:
         return np.array(
             [[focal, 0, (width - 1) / 2], [0, focal, (height - 1) / 2], [0, 0, 1.0]]
         )
 
-    def pnp_error(log_focal):
+    def pnp_error(log_focal: float) -> float:
         k = intrinsics(np.exp(log_focal))
         pose = solve_pnp(world, pixels, k)
         return np.inf if pose is None else rms_error(world, pixels, k, *pose)
@@ -692,7 +724,9 @@ def calibrate(world, pixels, image_size):
 # --------------------------------------------------------------------------
 
 
-def draw_overlay(image, camera, clicks, points):
+def draw_overlay(
+    image: np.ndarray, camera: dict[str, Any], clicks: Clicks, points: CourtPoints
+) -> np.ndarray:
     """
     Draw the court through the solved camera (green) and the labelled points (red).
 
@@ -758,7 +792,9 @@ def draw_overlay(image, camera, clicks, points):
     return overlay
 
 
-def calibrate_view(file_path, image, clicks, points):
+def calibrate_view(
+    file_path: Path, image: np.ndarray, clicks: Clicks, points: CourtPoints
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """
     Calibrate one camera from its labels, print the result and pack it for the JSON file.
 
@@ -804,7 +840,9 @@ def calibrate_view(file_path, image, clicks, points):
     }
 
 
-def check_fit(camera, names, image_size):
+def check_fit(
+    camera: dict[str, Any], names: list[str], image_size: tuple[int, int]
+) -> None:
     """
     Raise CalibrationError if the solved camera does not fit the labels.
 
@@ -828,7 +866,7 @@ def check_fit(camera, names, image_size):
         )
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     """
     Label and calibrate both cameras, then write the JSON file and the overlay images.
 

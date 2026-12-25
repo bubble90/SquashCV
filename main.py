@@ -12,20 +12,24 @@ import argparse
 import json
 import signal
 import sys
+from collections.abc import Iterator
+from multiprocessing import Process
+from multiprocessing.queues import Queue
 from pathlib import Path
+from typing import Any
 
 from ball_tracking.detections import FrameDetections, confident_pixel
 from ball_tracking.display import Display
 from ball_tracking.evaluation import save_json
-from ball_tracking.geometry import scaled_camera
+from ball_tracking.geometry import Camera, scaled_camera
 from ball_tracking.timed_frames import tracking_size
-from ball_tracking.tracker import track_streams
+from ball_tracking.tracker import BallRow, track_streams
 from ball_tracking.worker import read_results, start_worker, stop_worker
 from camera_setup import calibrate_cameras
 from camera_setup.clap_offset import find_offset_files
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     """
     Run the whole program.
 
@@ -76,7 +80,9 @@ def main(argv=None):
     save_results(output_folder, video_paths, offset_seconds, tracking_sizes, rows)
 
 
-def load_calibration(calibration_path, video_paths, output_folder):
+def load_calibration(
+    calibration_path: Path | None, video_paths: dict[str, Path], output_folder: Path
+) -> dict[str, Any]:
     """
     Read a saved calibration, or ask the user to click the court points for a new one.
 
@@ -106,7 +112,12 @@ def load_calibration(calibration_path, video_paths, output_folder):
     return calibration
 
 
-def track_ball(video_paths, offset_seconds, cameras, with_display):
+def track_ball(
+    video_paths: dict[str, Path],
+    offset_seconds: float,
+    cameras: dict[str, Camera],
+    with_display: bool,
+) -> list[BallRow]:
     """
     Track both videos and match them. Stops early on Ctrl+C, or on Q in the display.
 
@@ -148,7 +159,12 @@ def track_ball(video_paths, offset_seconds, cameras, with_display):
     return rows
 
 
-def read_detections(worker, video, clock_shift, display):
+def read_detections(
+    worker: tuple[Process, Queue],
+    video: str,
+    clock_shift: float,
+    display: Display | None,
+) -> Iterator[FrameDetections]:
     """
     Read a worker's results for the tracker, and give the frames to the display.
 
@@ -163,13 +179,19 @@ def read_detections(worker, video, clock_shift, display):
     """
 
     for time_seconds, detections, image in read_results(*worker):
-        if display is not None:
+        if display is not None and image is not None:
             pixel = confident_pixel(detections)
             display.add_frame(video, time_seconds + clock_shift, pixel, image)
         yield FrameDetections(time_seconds, detections)
 
 
-def save_results(output_folder, video_paths, offset_seconds, tracking_sizes, rows):
+def save_results(
+    output_folder: Path,
+    video_paths: dict[str, Path],
+    offset_seconds: float,
+    tracking_sizes: dict[str, tuple[int, int]],
+    rows: list[BallRow],
+) -> None:
     """
     Write ball.json, with everything, and ball_xyz.json, with only the 3D positions.
 

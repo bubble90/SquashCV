@@ -7,12 +7,18 @@ Frames the labeller was unsure about are stored as "unsure" and never scored.
 
 import json
 import math
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import Any, Literal
 
-UNSURE = "unsure"
+UNSURE: Literal["unsure"] = "unsure"
+
+type Label = Sequence[float] | Literal["unsure"] | None
 
 
-def clip_frames(frame_count, clips, clip_length, margin=2):
+def clip_frames(
+    frame_count: int, clips: int, clip_length: int, margin: int = 2
+) -> list[int]:
     """Frame indices of `clips` short runs spread evenly over the segment.
 
     Runs of consecutive frames, rather than single frames, show how each method
@@ -30,7 +36,7 @@ def clip_frames(frame_count, clips, clip_length, margin=2):
     return frames
 
 
-def save_json(path, data):
+def save_json(path: str | Path, data: Any) -> None:
     """Write through a temporary file so an interrupted save cannot lose labels."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -39,7 +45,11 @@ def save_json(path, data):
     temporary.replace(path)
 
 
-def score(labels, predictions, tolerance):
+def score(
+    labels: Mapping[str, Label],
+    predictions: Sequence[Sequence[float] | None],
+    tolerance: float,
+) -> dict[str, int]:
     """Count outcomes over the labelled frames.
 
     `labels` maps frame index to a label. `predictions` is indexed by frame and
@@ -65,6 +75,8 @@ def score(labels, predictions, tolerance):
     return counts
 
 
-def above(peaks, threshold):
+def above(
+    peaks: Iterable[Sequence[float] | None], threshold: float
+) -> list[Sequence[float] | None]:
     """Turn per-frame `[x, y, score]` (or None) into positions at a score threshold."""
     return [None if p is None or p[2] < threshold else p[:2] for p in peaks]

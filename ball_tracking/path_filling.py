@@ -23,7 +23,12 @@ NOISE_M = 0.01
 SIGHT_LINE_WEIGHT_POWER = 1.5
 
 
-def fill_path(times, positions_before, positions_after, sight_lines):
+def fill_path(
+    times: np.ndarray,
+    positions_before: np.ndarray,
+    positions_after: np.ndarray,
+    sight_lines: dict[int, tuple[np.ndarray, np.ndarray]],
+) -> np.ndarray:
     """
     Estimate the positions in a gap.
 
@@ -68,12 +73,14 @@ def fill_path(times, positions_before, positions_after, sight_lines):
         flight_weights = noise_weight(flight_matrix @ positions - fall)
         for index, (origin, direction) in sight_lines.items():
             departure = np.cross(positions[index - missing_start] - origin, direction)
-            sight_weights[index] = noise_weight(departure) ** SIGHT_LINE_WEIGHT_POWER
+            sight_weights[index] = (
+                float(noise_weight(departure)) ** SIGHT_LINE_WEIGHT_POWER
+            )
 
     return np.clip(positions, 0, [COURT_WIDTH, COURT_LENGTH, MAX_BALL_HEIGHT_M])
 
 
-def noise_weight(departures):
+def noise_weight(departures: np.ndarray) -> np.ndarray | np.floating:
     """
     Find how much a departure still counts: 1 within the noise, and less the larger it is.
 
@@ -81,13 +88,13 @@ def noise_weight(departures):
     departures: (np.ndarray) one or more (x, y, z) departures in metres
 
     Return:
-    (np.ndarray) one weight for each
+    (np.ndarray | np.floating) one weight for each, or a single number for one departure
     """
 
     return NOISE_M / np.maximum(np.linalg.norm(departures, axis=-1), NOISE_M)
 
 
-def change_of_speed_matrix(times):
+def change_of_speed_matrix(times: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """
     Make the matrix that turns positions into changes of speed, for uneven times.
 

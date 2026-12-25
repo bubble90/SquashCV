@@ -6,6 +6,7 @@ A world point X maps into a camera as R @ X + t. Pixels are at tracking resoluti
 
 import math
 from dataclasses import dataclass
+from typing import Any
 
 import cv2
 import numpy as np
@@ -32,7 +33,7 @@ class Camera:
     translation: np.ndarray
 
 
-def scaled_camera(calibration, tracking_width):
+def scaled_camera(calibration: dict[str, Any], tracking_width: int) -> Camera:
     """
     Scale a full resolution calibration to the size the ball is tracked at.
 
@@ -57,7 +58,7 @@ def scaled_camera(calibration, tracking_width):
     )
 
 
-def fundamental_matrix(point_camera, line_camera):
+def fundamental_matrix(point_camera: Camera, line_camera: Camera) -> np.ndarray:
     """
     Compute the matrix F that turns a pixel in one camera into a line in the other.
 
@@ -81,7 +82,7 @@ def fundamental_matrix(point_camera, line_camera):
     )
 
 
-def epipolar_line(fundamental, pixel):
+def epipolar_line(fundamental: np.ndarray, pixel: tuple[float, float]) -> np.ndarray:
     """
     Find the line on which the other camera must see the same ball.
 
@@ -97,7 +98,9 @@ def epipolar_line(fundamental, pixel):
     return line / math.hypot(line[0], line[1])
 
 
-def sight_line(camera, pixel):
+def sight_line(
+    camera: Camera, pixel: tuple[float, float]
+) -> tuple[np.ndarray, np.ndarray]:
     """
     Find the line in the court on which a camera sees a pixel.
 
@@ -116,7 +119,7 @@ def sight_line(camera, pixel):
     return origin, direction / np.linalg.norm(direction)
 
 
-def project_to_pixel(camera, position_m):
+def project_to_pixel(camera: Camera, position_m: np.ndarray) -> tuple[float, float]:
     """
     Find where a camera sees a court position.
 
@@ -134,7 +137,12 @@ def project_to_pixel(camera, position_m):
     return float(x), float(y)
 
 
-def triangulate(camera_a, camera_b, pixel_a, pixel_b):
+def triangulate(
+    camera_a: Camera,
+    camera_b: Camera,
+    pixel_a: tuple[float, float],
+    pixel_b: tuple[float, float],
+) -> np.ndarray:
     """
     Find the 3D position of a ball seen by both cameras.
 
@@ -162,7 +170,7 @@ def triangulate(camera_a, camera_b, pixel_a, pixel_b):
     return homogeneous[:3] / homogeneous[3]
 
 
-def inside_court(position_m):
+def inside_court(position_m: np.ndarray) -> bool:
     """
     Check that a position is in the court, with a margin for error.
 

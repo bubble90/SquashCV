@@ -7,10 +7,16 @@ a fast worker waits for the main process instead of filling the memory.
 import multiprocessing
 import signal
 import traceback
+from collections.abc import Callable, Iterator
+from multiprocessing import Process
+from multiprocessing.queues import Queue
+from pathlib import Path
 
 import cv2
+import numpy as np
 
 from ball_tracking import detector
+from ball_tracking.detections import Detection
 from ball_tracking.timed_frames import read_frames
 
 # About two seconds of video
@@ -20,7 +26,11 @@ MAX_QUEUED_RESULTS = 60
 DISPLAY_FRAME_WIDTH = 640
 
 
-def start_worker(video_path, with_images, load_model=detector.load_model):
+def start_worker(
+    video_path: Path,
+    with_images: bool,
+    load_model: Callable[[], detector.BallModel] = detector.load_model,
+) -> tuple[Process, Queue]:
     """
     Start tracking one video in a new process.
 
@@ -35,7 +45,7 @@ def start_worker(video_path, with_images, load_model=detector.load_model):
 
     results = multiprocessing.Queue(maxsize=MAX_QUEUED_RESULTS)
     # A daemon process is stopped if the main process ends without calling stop_worker
-    process = multiprocessing.Process(
+    process = Process(
         target=track_video,
         args=(video_path, with_images, load_model, results),
         daemon=True,
@@ -43,11 +53,16 @@ def start_worker(video_path, with_images, load_model=detector.load_model):
     process.start()
     # Only the worker may hold the sending end. Then its death ends the pipe, and read_results
     # gets an error at once instead of waiting forever. Queue has no public way to do this.
-    results._writer.close()
+    results._writer.close()  # ty: ignore[missing-attribute]
     return process, results
 
 
-def track_video(video_path, with_images, load_model, results):
+def track_video(
+    video_path: Path,
+    with_images: bool,
+    load_model: Callable[[], detector.BallModel],
+    results: Queue,
+) -> None:
     """
     Track the ball through one video. This is what the worker process runs.
 
@@ -71,7 +86,7 @@ def track_video(video_path, with_images, load_model, results):
         results.put(traceback.format_exc())
 
 
-def small_image(image):
+def small_image(image: np.ndarray) -> np.ndarray:
     """
     Shrink a frame for the display.
 
@@ -89,7 +104,9 @@ def small_image(image):
     return cv2.cvtColor(small, cv2.COLOR_RGB2BGR)
 
 
-def read_results(process, results):
+def read_results(
+    process: Process, results: Queue
+) -> Iterator[tuple[float, tuple[Detection, ...], np.ndarray | None]]:
     """
     Read a worker's results in the main process, waiting for each one.
     Raises RuntimeError if the worker failed or stopped without finishing.
@@ -118,7 +135,7 @@ def read_results(process, results):
         yield result
 
 
-def stop_worker(process):
+def stop_worker(process: Process) -> None:
     """
     Stop a worker, whether or not it has finished.
 

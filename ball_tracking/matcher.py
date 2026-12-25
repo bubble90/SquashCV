@@ -7,10 +7,19 @@ one is the ball.
 """
 
 import math
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
-from ball_tracking.detections import CONFIDENT_SCORE, Detection, confident_pixel
+import numpy as np
+
+from ball_tracking.detections import (
+    CONFIDENT_SCORE,
+    Detection,
+    FrameDetections,
+    confident_pixel,
+)
 from ball_tracking.geometry import (
+    Camera,
     epipolar_line,
     fundamental_matrix,
     inside_court,
@@ -55,7 +64,13 @@ class MatchedFrame:
     pixel_b: tuple[float, float] | None = None
 
 
-def match_frames(detections_a, detections_b, offset_seconds, camera_a, camera_b):
+def match_frames(
+    detections_a: Iterable[FrameDetections],
+    detections_b: Iterable[FrameDetections],
+    offset_seconds: float,
+    camera_a: Camera,
+    camera_b: Camera,
+) -> Iterator[MatchedFrame]:
     """
     Match two streams of detections. B is only read until it has passed the current frame of A.
 
@@ -96,7 +111,9 @@ def match_frames(detections_a, detections_b, offset_seconds, camera_a, camera_b)
         )
 
 
-def interpolate_detections(before, after, time_seconds):
+def interpolate_detections(
+    before: FrameDetections | None, after: FrameDetections | None, time_seconds: float
+) -> list[Detection]:
     """
     Estimate where the detections of one video were between two of its frames.
 
@@ -131,7 +148,13 @@ def interpolate_detections(before, after, time_seconds):
     return interpolated
 
 
-def pair_up(detection_a, detection_b, line, camera_a, camera_b):
+def pair_up(
+    detection_a: Detection,
+    detection_b: Detection,
+    line: np.ndarray,
+    camera_a: Camera,
+    camera_b: Camera,
+) -> BallPair | None:
     """
     Combine a detection of each video, if they can be the same ball.
 

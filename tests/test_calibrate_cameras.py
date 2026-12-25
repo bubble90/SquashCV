@@ -309,8 +309,8 @@ class PointPickerTest(unittest.TestCase):
     def test_the_number_of_a_label_is_never_cut_off(self):
         def green_pixels(x, y):
             view = np.zeros((652, 1160, 3), np.uint8)
-            pixel = [(v + 0.5) / self.picker.scale - 0.5 for v in (x, y)]
-            self.picker.draw_label(view, 16, pixel)
+            pixel_x, pixel_y = ((v + 0.5) / self.picker.scale - 0.5 for v in (x, y))
+            self.picker.draw_label(view, 16, (pixel_x, pixel_y))
             return int((view == (0, 255, 0)).all(axis=2).sum())
 
         in_the_middle = green_pixels(600, 300)

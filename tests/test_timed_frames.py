@@ -1,6 +1,7 @@
 """Tests for reading frames with their timestamps, on small generated videos."""
 
 import subprocess
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -58,7 +59,7 @@ def test_a_late_audio_start_is_subtracted(monkeypatch):
         return {"packets": [{"pts_time": t, "flags": f} for t, f in times_and_flags]}
 
     monkeypatch.setattr(timed_frames, "probe", fake_probe)
-    assert frame_times("any.mov") == pytest.approx([0.5, 0.6, 0.7])
+    assert frame_times(Path("any.mov")) == pytest.approx([0.5, 0.6, 0.7])
 
 
 def test_every_frame_is_paired_with_its_own_time(video):

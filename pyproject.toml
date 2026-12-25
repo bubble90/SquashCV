@@ -16,11 +16,19 @@ dependencies = [
 dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.8",
+    "ty>=1.5.0",
 ]
 
 [tool.ruff]
 # SquashKit is someone else's code, and its files have recorded checksums
 extend-exclude = ["squashkit"]
+
+[tool.ty.src]
+exclude = ["squashkit"]
+
+[tool.ty.environment]
+# Lets ty find the SquashKit modules, which the code imports by adding this folder to sys.path
+extra-paths = ["squashkit"]
 
 [tool.pytest.ini_options]
 # Lets the tests import camera_setup and other folders in the project root

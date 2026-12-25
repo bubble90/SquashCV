@@ -6,13 +6,14 @@ the right are the two videos, A above B, with the ball marked in each.
 
 import math
 from collections import deque
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
 
 from ball_tracking.timed_frames import TRACKING_LONG_SIDE
-from ball_tracking.tracker import INTERPOLATED, MAX_DELAY_SECONDS
+from ball_tracking.tracker import INTERPOLATED, MAX_DELAY_SECONDS, BallRow
 from camera_setup.calibrate_cameras import (
     BACK_OUT_LINE_HEIGHT,
     COURT_LENGTH,
@@ -78,21 +79,29 @@ class Display:
     The window, with the frames and trails it needs to remember between rows.
     """
 
-    def __init__(self):
-        self.waiting_frames = {
+    def __init__(self) -> None:
+        self.waiting_frames: dict[str, deque[VideoFrame]] = {
             "a": deque(maxlen=MAX_WAITING_FRAMES),
             "b": deque(maxlen=MAX_WAITING_FRAMES),
         }
         # Ball positions of the latest rows, None where there was no ball
-        self.court_trail = deque(maxlen=TRAIL_ROWS)
-        self.video_trails = {
+        self.court_trail: deque[tuple[float, float, float] | None] = deque(
+            maxlen=TRAIL_ROWS
+        )
+        self.video_trails: dict[str, deque[tuple[float, float] | None]] = {
             "a": deque(maxlen=TRAIL_ROWS),
             "b": deque(maxlen=TRAIL_ROWS),
         }
         self.view_camera = court_view_camera()
         self.empty_court = draw_empty_court(self.view_camera)
 
-    def add_frame(self, video, time_seconds, pixel, image):
+    def add_frame(
+        self,
+        video: str,
+        time_seconds: float,
+        pixel: tuple[float, float] | None,
+        image: np.ndarray,
+    ) -> None:
         """
         Keep a frame until its row is drawn.
 
@@ -105,7 +114,7 @@ class Display:
 
         self.waiting_frames[video].append(VideoFrame(time_seconds, pixel, image))
 
-    def draw_row(self, row):
+    def draw_row(self, row: BallRow) -> np.ndarray:
         """
         Draw the window for one row.
 
@@ -129,6 +138,7 @@ class Display:
             # Orange where the detector missed the ball and the tracker estimated it
             missed = row.status == INTERPOLATED and (
                 detected_pixel is None
+                or matched_pixel is None
                 or math.dist(detected_pixel, matched_pixel) > SAME_BALL_PIXELS
             )
             colour = ORANGE if missed else YELLOW
@@ -137,7 +147,7 @@ class Display:
 
         return np.hstack((left, np.vstack(video_views)))
 
-    def show_row(self, row):
+    def show_row(self, row: BallRow) -> bool:
         """
         Update the window.
 
@@ -151,7 +161,7 @@ class Display:
         cv2.imshow(WINDOW_TITLE, self.draw_row(row))
         return cv2.waitKey(1) & 0xFF not in (ord("q"), ord("Q"))
 
-    def close(self):
+    def close(self) -> None:
         """
         Close the window.
         """
@@ -161,7 +171,9 @@ class Display:
         cv2.waitKey(1)
 
 
-def nearest_frame(frames, time_seconds):
+def nearest_frame(
+    frames: Iterable[VideoFrame], time_seconds: float
+) -> VideoFrame | None:
     """
     Find the video frame to show for a row.
 
@@ -173,7 +185,7 @@ def nearest_frame(frames, time_seconds):
     (VideoFrame | None) the nearest frame, or None if the video does not cover this moment
     """
 
-    def delay(frame):
+    def delay(frame: VideoFrame) -> float:
         return abs(frame.time_seconds - time_seconds)
 
     nearest = min(frames, key=delay, default=None)
@@ -185,7 +197,11 @@ def nearest_frame(frames, time_seconds):
 # Videos
 
 
-def draw_video(frame, trail, colour):
+def draw_video(
+    frame: VideoFrame | None,
+    trail: Iterable[tuple[float, float] | None],
+    colour: tuple[int, int, int],
+) -> np.ndarray:
     """
     Draw one video frame with its ball.
 
@@ -227,7 +243,9 @@ def draw_video(frame, trail, colour):
     return view
 
 
-def draw_trail(image, points):
+def draw_trail(
+    image: np.ndarray, points: Sequence[Sequence[float] | np.ndarray | None]
+) -> None:
     """
     Draw the recent path of the ball, darker and thinner the older it is.
 
@@ -249,7 +267,7 @@ def draw_trail(image, points):
         )
 
 
-def whole_pixel(point):
+def whole_pixel(point: Sequence[float] | np.ndarray) -> tuple[int, int]:
     """
     Round a point to the whole numbers that OpenCV draws with.
     """
@@ -260,7 +278,7 @@ def whole_pixel(point):
 # Court
 
 
-def court_view_camera():
+def court_view_camera() -> dict[str, np.ndarray]:
     """
     Make the virtual camera that looks at the court from above and behind the back wall.
 
@@ -286,7 +304,9 @@ def court_view_camera():
     return {"K": intrinsics, "R": rotation, "t": -rotation @ position}
 
 
-def court_to_view(camera, points_m):
+def court_to_view(
+    camera: dict[str, np.ndarray], points_m: Sequence[Sequence[float]]
+) -> np.ndarray:
     """
     Project court points into the court view.
 
@@ -298,11 +318,12 @@ def court_to_view(camera, points_m):
     (np.ndarray) N x 2 pixels
     """
 
-    points_m = np.array(points_m, dtype=float)
-    return project(points_m, camera["K"], camera["R"], camera["t"])
+    return project(
+        np.array(points_m, dtype=float), camera["K"], camera["R"], camera["t"]
+    )
 
 
-def draw_empty_court(camera):
+def draw_empty_court(camera: dict[str, np.ndarray]) -> np.ndarray:
     """
     Draw the court without a ball. It never changes, so it is drawn only once.
 
@@ -345,14 +366,18 @@ def draw_empty_court(camera):
     return draw_overlay(court, camera, {}, court_points())
 
 
-def draw_court(empty_court, camera, trail):
+def draw_court(
+    empty_court: np.ndarray,
+    camera: dict[str, np.ndarray],
+    trail: Sequence[tuple[float, float, float] | None],
+) -> np.ndarray:
     """
     Draw the ball in the court, with its shadow on the floor and its recent path.
 
     Arguments:
     empty_court: (np.ndarray) output of draw_empty_court
     camera: (dict) output of court_view_camera
-    trail: (Iterable) positions in court metres, the current one last, None if missing
+    trail: (Sequence) positions in court metres, the current one last, None if missing
 
     Return:
     (np.ndarray) BGR image of COURT_VIEW_SIZE
@@ -382,7 +407,7 @@ def draw_court(empty_court, camera, trail):
     shadow_outline = court_to_view(camera, shadow).round().astype(np.int32)
     cv2.fillPoly(court, [shadow_outline], SHADOW_GREY, cv2.LINE_AA)
 
-    ball_centre = whole_pixel(points[-1])
+    ball_centre = whole_pixel(court_to_view(camera, [position_m])[0])
     floor_point = whole_pixel(court_to_view(camera, [(x, y, 0)])[0])
     cv2.line(court, floor_point, ball_centre, SHADOW_GREY, 1, cv2.LINE_AA)
 
@@ -395,7 +420,7 @@ def draw_court(empty_court, camera, trail):
     return court
 
 
-def draw_position_text(position_m):
+def draw_position_text(position_m: tuple[float, float, float] | None) -> np.ndarray:
     """
     Write the ball's position.
 

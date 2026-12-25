@@ -8,7 +8,10 @@ frames. The frames that are kept keep their own real times.
 
 import json
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -29,7 +32,7 @@ class TimedFrame:
     image: np.ndarray
 
 
-def probe(video_path, stream, entries):
+def probe(video_path: Path, stream: str, entries: str) -> dict[str, Any]:
     """
     Read information about one stream of a video with ffprobe.
 
@@ -49,7 +52,7 @@ def probe(video_path, stream, entries):
     )
 
 
-def tracking_size(video_path):
+def tracking_size(video_path: Path) -> tuple[int, int]:
     """
     Find the size of the frames from read_frames.
 
@@ -71,7 +74,7 @@ def tracking_size(video_path):
     return round(width * scale), round(height * scale)
 
 
-def frame_times(video_path):
+def frame_times(video_path: Path) -> list[float]:
     """
     List the time of every frame.
 
@@ -92,7 +95,7 @@ def frame_times(video_path):
     return [video_time - audio_start for video_time in sorted(shown_times)]
 
 
-def frame_step(times):
+def frame_step(times: list[float]) -> int:
     """
     Find how many frames to move forward each time to get about TRACKING_FPS.
 
@@ -109,7 +112,7 @@ def frame_step(times):
     return max(1, round(recorded_fps / TRACKING_FPS))
 
 
-def read_frames(video_path):
+def read_frames(video_path: Path) -> Iterator[TimedFrame]:
     """
     Decode a video at about TRACKING_FPS, one frame at a time.
 
@@ -128,6 +131,7 @@ def read_frames(video_path):
     command += ["-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     # FFmpeg's own error messages go straight to the terminal
     ffmpeg = subprocess.Popen(command, stdout=subprocess.PIPE)
+    assert ffmpeg.stdout is not None  # because of PIPE
     try:
         for index, time_seconds in enumerate(times):
             pixels = ffmpeg.stdout.read(width * height * 3)

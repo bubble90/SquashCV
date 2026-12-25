@@ -1,0 +1,50 @@
+# Lints, type checks and tests the code on every push to main and every pull request.
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: # adds a "Run workflow" button on GitHub
+
+permissions:
+  contents: read
+
+# A new push stops the run of the previous one, to save minutes
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    # Core ML only exists on macOS. On Linux its tests would be skipped.
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # The other models are large and no test needs them
+      - name: Download the ball model
+        run: git lfs pull --include "squashkit/ball-v2*"
+
+      - name: Install FFmpeg
+        run: brew install ffmpeg
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.14"
+
+      - name: Install the packages
+        run: uv sync --locked
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Check the formatting
+        run: uv run ruff format --check .
+
+      - name: Check the types
+        run: uv run ty check
+
+      - name: Test
+        run: uv run pytest

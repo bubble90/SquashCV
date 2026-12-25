@@ -17,6 +17,7 @@ Dependencies: numpy and the ffmpeg binary.
 import argparse
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 
@@ -63,7 +64,7 @@ class OffsetNotFoundError(RuntimeError):
     """
 
 
-def read_audio(file_path, max_seconds):
+def read_audio(file_path: str | Path, max_seconds: float) -> np.ndarray:
     """
     Decode the start of a video or audio file to mono.
 
@@ -97,7 +98,7 @@ def read_audio(file_path, max_seconds):
     return np.frombuffer(result.stdout, dtype="<f4")
 
 
-def sound_start_curve(audio):
+def sound_start_curve(audio: np.ndarray) -> np.ndarray:
     """
     Measure how sharply the volume rises at every moment.
 
@@ -130,7 +131,7 @@ def sound_start_curve(audio):
     return np.maximum(log_volume[RISE_POINTS:] - log_volume[:-RISE_POINTS], 0)
 
 
-def align_curves(curve_a, curve_b):
+def align_curves(curve_a: np.ndarray, curve_b: np.ndarray) -> tuple[float, float]:
     """
     Slide one curve along the other and find where they agree best.
 
@@ -182,7 +183,7 @@ def align_curves(curve_a, curve_b):
     return best_shift / CURVE_RATE, float(clarity)
 
 
-def depends_on_one_moment(curve_a, curve_b, shift):
+def depends_on_one_moment(curve_a: np.ndarray, curve_b: np.ndarray, shift: int) -> bool:
     """
     Check whether the curves agree at a shift only because of one short moment.
 
@@ -203,7 +204,7 @@ def depends_on_one_moment(curve_a, curve_b, shift):
     return bool(moment_agreement.max() > MAX_MOMENT_FRACTION * agreement.sum())
 
 
-def find_offset_files(file_path_a, file_path_b):
+def find_offset_files(file_path_a: str | Path, file_path_b: str | Path) -> float:
     """
     Find the offset between two files. Raises OffsetNotFoundError if it is not clear.
 
@@ -238,7 +239,7 @@ def find_offset_files(file_path_a, file_path_b):
         seconds_to_read *= 2
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     """
     Parse the command line, then print the offset. Exits with code 1 on an error.
 
