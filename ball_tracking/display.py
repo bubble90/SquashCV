@@ -4,15 +4,17 @@ On the left is the court from above and behind the back wall, with the ball at i
 the right are the two videos, A above B, with the ball marked in each.
 """
 
+import math
 from collections import deque
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
 
-from ball_tracking.matcher import MAX_GAP_SECONDS
 from ball_tracking.timed_frames import TRACKING_LONG_SIDE
+from ball_tracking.tracker import INTERPOLATED, MAX_DELAY_SECONDS
 from camera_setup.calibrate_cameras import (
+    BACK_OUT_LINE_HEIGHT,
     COURT_LENGTH,
     COURT_WIDTH,
     OUT_LINE_HEIGHT,
@@ -38,21 +40,26 @@ WALL_GREY = (90, 90, 90)
 # Rows that stay visible as a trail, about half a second
 TRAIL_ROWS = 15
 
-# Frames kept per video until their row is ready. The matcher reads about 0.2 s ahead.
-MAX_WAITING_FRAMES = 30
+# Frames kept per video until their row is ready. Videos are tracked at up to 45 fps, and a few
+# frames more are read before a row comes out.
+MAX_WAITING_FRAMES = round(45 * MAX_DELAY_SECONDS) + 10
+
+# A video frame further from its row than this is not shown
+MAX_FRAME_DISTANCE_SECONDS = 0.11
 
 # Where the court is seen from, in court metres
 VIEW_POSITION_M = (5.6, -6.5, 6.5)
 VIEW_TARGET_M = (2.5, 4.4, 0.9)
 VIEW_FOCAL_LENGTH = 800.0
 
-# Top of the back wall. The side walls slope from here up to the front wall's out line.
-BACK_WALL_HEIGHT_M = 2.13
-
 # Six times the real size, to be easy to see
 DRAWN_BALL_RADIUS_M = 0.12
 
 BALL_MARK_RADIUS = 6
+
+# A detection this close to an estimated position is the ball, in pixels at tracking resolution. The
+# video frame can be up to half a frame away in time, in which a fast ball moves this far.
+SAME_BALL_PIXELS = 100
 
 
 @dataclass(frozen=True)
@@ -116,13 +123,15 @@ class Display:
         video_views = []
         for video, matched_pixel in (("a", row.pixel_a), ("b", row.pixel_b)):
             frame = nearest_frame(self.waiting_frames[video], row.time_seconds)
-            if frame is not None and frame.pixel is not None:
-                pixel, colour = frame.pixel, YELLOW
-            elif row.position_m is not None:
-                # The detector missed the ball here, but the matcher bridged the gap
-                pixel, colour = matched_pixel, ORANGE
-            else:
-                pixel, colour = None, YELLOW
+            detected_pixel = None if frame is None else frame.pixel
+            # The tracker knows better which detection is the ball, if it has a position
+            pixel = detected_pixel if row.position_m is None else matched_pixel
+            # Orange where the detector missed the ball and the tracker estimated it
+            missed = row.status == INTERPOLATED and (
+                detected_pixel is None
+                or math.dist(detected_pixel, matched_pixel) > SAME_BALL_PIXELS
+            )
+            colour = ORANGE if missed else YELLOW
             self.video_trails[video].append(pixel)
             video_views.append(draw_video(frame, self.video_trails[video], colour))
 
@@ -168,7 +177,7 @@ def nearest_frame(frames, time_seconds):
         return abs(frame.time_seconds - time_seconds)
 
     nearest = min(frames, key=delay, default=None)
-    if nearest is None or delay(nearest) > MAX_GAP_SECONDS:
+    if nearest is None or delay(nearest) > MAX_FRAME_DISTANCE_SECONDS:
         return None
     return nearest
 
@@ -316,15 +325,15 @@ def draw_empty_court(camera):
     back_wall = [
         (0, 0, 0),
         (COURT_WIDTH, 0, 0),
-        (COURT_WIDTH, 0, BACK_WALL_HEIGHT_M),
-        (0, 0, BACK_WALL_HEIGHT_M),
+        (COURT_WIDTH, 0, BACK_OUT_LINE_HEIGHT),
+        (0, 0, BACK_OUT_LINE_HEIGHT),
     ]
     side_walls = [
         [
             (x, 0, 0),
             (x, COURT_LENGTH, 0),
             (x, COURT_LENGTH, OUT_LINE_HEIGHT),
-            (x, 0, BACK_WALL_HEIGHT_M),
+            (x, 0, BACK_OUT_LINE_HEIGHT),
         ]
         for x in (0, COURT_WIDTH)
     ]
