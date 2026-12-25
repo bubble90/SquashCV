@@ -7,6 +7,9 @@ __pycache__/
 # macOS
 .DS_Store
 
+# Vim swap files
+*.swp
+
 # Large local data
 recordings/
 out/
