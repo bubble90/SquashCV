@@ -47,6 +47,8 @@ SERVICE_BOX_SIZE = 1.60    # inside width and length of a service box
 TIN_HEIGHT = 0.48          # floor to the top edge of the tin
 SERVICE_LINE_HEIGHT = 1.78  # floor to the bottom edge of the service line
 OUT_LINE_HEIGHT = 4.57     # floor to the bottom edge of the front wall out line
+BACK_OUT_LINE_HEIGHT = 2.13  # the side wall out lines slope down to this at the back wall
+LINE_WIDTH = 0.05
 
 # DLT has 11 unknowns and each point gives 2 equations
 MIN_POINTS = 6
@@ -142,16 +144,87 @@ def load_frame(file_path, time_seconds=0.0):
 # Manual labelling
 # --------------------------------------------------------------------------
 
+def draw_court_guide(points, size):
+    """
+    Draw a 3D court seen from above and behind the back wall, to show where the points are.
+
+    Arguments:
+    points: (dict) output of court_points
+    size: (tuple) width and height of the drawing in pixels
+
+    Return:
+    (tuple) BGR image, and a dict of point name -> (x, y) pixel in it
+    """
+
+    # A camera in the middle of the court's width, tilted down. Its numbers were chosen so that
+    # the court fills a drawing of 300 x 350 pixels.
+    width, height = size
+    position, tilt = np.array([COURT_WIDTH / 2, -7.0, 9.0]), np.radians(34)
+    rotation = np.array([[1, 0, 0],
+                         [0, -np.sin(tilt), -np.cos(tilt)],
+                         [0, np.cos(tilt), -np.sin(tilt)]])
+    focal = 1.38 * width
+    k = np.array([[focal, 0, (width - 1) / 2], [0, focal, (height - 1) / 2], [0, 0, 1]])
+
+    def to_pixels(world):
+        return project(np.array(world, dtype=float), k, rotation, -rotation @ position)
+
+    # Drawn at 4 times the size and then shrunk, which gives smooth edges
+    enlargement = 4
+    guide = np.full((height * enlargement, width * enlargement, 3), (45, 32, 24), np.uint8)
+
+    def fill(colour, *corners):
+        pixels = (to_pixels(corners) + 0.5) * enlargement - 0.5
+        cv2.fillPoly(guide, [pixels.round().astype(np.int32)], colour)
+
+    w, l, s, box = COURT_WIDTH, COURT_LENGTH, SHORT_LINE_Y, SERVICE_BOX_SIZE
+    front_height, back_height, line_width = OUT_LINE_HEIGHT, BACK_OUT_LINE_HEIGHT, LINE_WIDTH
+    tin_height = points["left_tin"][1][2]
+    front_wall, side_wall, tin = (240, 240, 240), (205, 205, 205), (150, 150, 150)
+    floor, red = (125, 175, 215), (45, 45, 200)
+
+    fill(floor, (0, 0, 0), (w, 0, 0), (w, l, 0), (0, l, 0))
+    fill(front_wall, (0, l, 0), (w, l, 0), (w, l, front_height), (0, l, front_height))
+    fill(tin, (0, l, 0), (w, l, 0), (w, l, tin_height), (0, l, tin_height))
+    for x in (0, w):
+        fill(side_wall, (x, 0, 0), (x, l, 0), (x, l, front_height), (x, 0, back_height))
+        fill(red, (x, 0, back_height), (x, l, front_height),
+             (x, l, front_height + line_width), (x, 0, back_height + line_width))
+
+    # The tin is labelled on its top edge, and the lines above it on their bottom edge
+    for bottom in (tin_height - line_width, SERVICE_LINE_HEIGHT, front_height):
+        fill(red, (0, l, bottom), (w, l, bottom), (w, l, bottom + line_width),
+             (0, l, bottom + line_width))
+    fill(red, (0, s, 0), (w, s, 0), (w, s + line_width, 0), (0, s + line_width, 0))
+    fill(red, ((w - line_width) / 2, 0, 0), ((w + line_width) / 2, 0, 0),
+         ((w + line_width) / 2, s, 0), ((w - line_width) / 2, s, 0))
+    for wall_x, inner_x, outer_x in ((0, box, box + line_width),
+                                     (w, w - box, w - box - line_width)):
+        fill(red, (inner_x, s, 0), (outer_x, s, 0), (outer_x, s - box - line_width, 0),
+             (inner_x, s - box - line_width, 0))
+        fill(red, (wall_x, s - box, 0), (outer_x, s - box, 0), (outer_x, s - box - line_width, 0),
+             (wall_x, s - box - line_width, 0))
+
+    guide = cv2.resize(guide, size, interpolation=cv2.INTER_AREA)
+    pixels = to_pixels([position_m for _, position_m in points.values()])
+    return guide, dict(zip(points, pixels))
+
+
 class PointPicker:
     """
     Popup window for labelling the court points in one image.
 
-    Every point takes two clicks: a rough one that zooms in, then a precise one.
+    The magnifier on the right follows the cursor, and one click labels the point. The guide
+    below it shows where on the court that point is. The image stays at the top left, which keeps
+    window and view coordinates the same.
     """
 
-    MAX_VIEW = (1280, 720)
-    ZOOM = 6  # display pixels per image pixel in the zoomed view
-    BANNER_HEIGHT = 60
+    MAX_VIEW = (1160, 720)  # with the magnifier, this fits a 13-inch laptop screen
+    MAGNIFIER_SIZE = 300  # width and height in display pixels
+    MAGNIFIER_ZOOM = 5    # how much larger than the view the magnifier shows the image
+    GUIDE_HEIGHT = 350    # it is as wide as the magnifier
+    CAPTION_HEIGHT = 60
+    MIN_WINDOW_WIDTH = 900  # room for the caption beside an upright image
 
     def __init__(self, image, points, title):
         """
@@ -167,31 +240,34 @@ class PointPicker:
         self.title = title
         self.clicks = {}   # point name -> (x, y) in image pixels
         self.index = 0     # which point is being asked for
-        self.zoom_origin = None  # image pixel at the top left of the zoomed view
+        self.cursor = (0, 0)  # in view pixels
         height, width = image.shape[:2]
         self.scale = min(self.MAX_VIEW[0] / width, self.MAX_VIEW[1] / height, 1.0)
         self.view_size = (round(width * self.scale), round(height * self.scale))
+        self.view = cv2.resize(image, self.view_size, interpolation=cv2.INTER_AREA)
+        self.empty_guide, self.guide_pixels = draw_court_guide(
+            points, (self.MAGNIFIER_SIZE, self.GUIDE_HEIGHT))
+
+    def cursor_pixel(self):
+        """
+        Return the (x, y) image pixel under the cursor. Pixel centres are at whole numbers, as
+        OpenCV expects.
+        """
+
+        return tuple((v + 0.5) / self.scale - 0.5 for v in self.cursor)
 
     def on_mouse(self, event, x, y, flags=0, param=None):
         """
-        Zoom in on the first click and store the point on the second.
+        Move the magnifier with the cursor, and label the current point on a click.
         """
 
-        y -= self.BANNER_HEIGHT
-        inside = 0 <= x < self.view_size[0] and 0 <= y < self.view_size[1]
-        if event != cv2.EVENT_LBUTTONDOWN or not inside or self.index >= len(self.names):
+        # Ignore the magnifier, the guide and the caption
+        if not (0 <= x < self.view_size[0] and 0 <= y < self.view_size[1]):
             return
-        if self.zoom_origin is None:
-            # Keep the clicked spot under the cursor, so little movement is needed
-            self.zoom_origin = (round(x / self.scale - x / self.ZOOM),
-                                round(y / self.scale - y / self.ZOOM))
-        else:
-            # Pixel centres are at whole numbers, as OpenCV expects
-            self.clicks[self.names[self.index]] = (
-                self.zoom_origin[0] + (x + 0.5) / self.ZOOM - 0.5,
-                self.zoom_origin[1] + (y + 0.5) / self.ZOOM - 0.5)
+        self.cursor = (x, y)
+        if event == cv2.EVENT_LBUTTONDOWN and self.index < len(self.names):
+            self.clicks[self.names[self.index]] = self.cursor_pixel()
             self.index += 1
-            self.zoom_origin = None
 
     def skip(self):
         """
@@ -200,57 +276,110 @@ class PointPicker:
 
         if self.index < len(self.names):
             self.index += 1
-            self.zoom_origin = None
 
     def undo(self):
         """
-        Leave the zoomed view, or go back to the previous point if not zoomed in.
+        Go back to the previous point and remove its label.
         """
 
-        if self.zoom_origin is not None:
-            self.zoom_origin = None
-        elif self.index > 0:
+        if self.index > 0:
             self.index -= 1
             self.clicks.pop(self.names[self.index], None)
 
+    def draw_magnifier(self):
+        """
+        Enlarge the image around the cursor. It is cut from the full resolution image without
+        any labels, so it shows more detail than the view and nothing is hidden.
+
+        Return:
+        (np.ndarray) square BGR image with a cross on the pixel that a click would label
+        """
+
+        size = self.MAGNIFIER_SIZE
+        zoom = self.scale * self.MAGNIFIER_ZOOM
+        centre = size // 2
+        x, y = self.cursor_pixel()
+        matrix = np.array([[zoom, 0, centre - zoom * x], [0, zoom, centre - zoom * y]])
+        magnifier = cv2.warpAffine(self.image, matrix, (size, size), flags=cv2.INTER_LINEAR)
+        # The black outline keeps the cross visible on any background
+        for colour, length, thickness in (((0, 0, 0), 40, 7), ((0, 255, 0), 36, 3)):
+            cv2.drawMarker(magnifier, (centre, centre), colour, cv2.MARKER_CROSS, length, thickness)
+        return magnifier
+
+    def draw_guide(self):
+        """
+        Draw the court with a target on the point to click, and a dot on those already labelled.
+
+        Return:
+        (np.ndarray) BGR image, GUIDE_HEIGHT high and as wide as the magnifier
+        """
+
+        guide = self.empty_guide.copy()
+        for name in self.clicks:
+            x, y = (round(v) for v in self.guide_pixels[name])
+            cv2.circle(guide, (x, y), 5, (0, 0, 0), -1, cv2.LINE_AA)
+            cv2.circle(guide, (x, y), 3, (0, 255, 0), -1, cv2.LINE_AA)
+        if self.index < len(self.names):
+            x, y = (round(v) for v in self.guide_pixels[self.names[self.index]])
+            for colour, extra in (((0, 0, 0), 3), ((0, 255, 255), 0)):
+                cv2.circle(guide, (x, y), 13, colour, 2 + extra, cv2.LINE_AA)
+                cv2.circle(guide, (x, y), 4 + extra // 2, colour, -1, cv2.LINE_AA)
+        return guide
+
+    def draw_label(self, view, number, pixel):
+        """
+        Draw a labelled point as a numbered ring. The black outline keeps it visible on any
+        background, and the ring leaves the labelled spot itself in sight.
+
+        Arguments:
+        view: (np.ndarray) BGR image to draw on
+        number: (int) number of the point
+        pixel: (tuple) labelled (x, y) in image pixels
+        """
+
+        x, y = (round((v + 0.5) * self.scale - 0.5) for v in pixel)
+        # The number goes above and to the right, or on the other side if it would be cut off
+        text_x = x + 16 if x + 60 < view.shape[1] else x - 50
+        text_y = y - 10 if y > 34 else y + 28
+        for colour, extra in (((0, 0, 0), 3), ((0, 255, 0), 0)):
+            cv2.circle(view, (x, y), 12, colour, 2 + extra, cv2.LINE_AA)
+            cv2.circle(view, (x, y), 2 + extra // 2, colour, -1, cv2.LINE_AA)
+            cv2.putText(view, str(number), (text_x, text_y), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
+                        colour, 2 + extra, cv2.LINE_AA)
+
     def render(self):
         """
-        Draw the current view.
+        Draw the window: the labelled image, with the magnifier and the guide beside it and a
+        caption below.
 
         Return:
         (np.ndarray) BGR image for the window
         """
 
-        # Scale and shift from image pixels to view pixels
-        scale, origin = self.scale, (0, 0)
-        if self.zoom_origin is not None:
-            scale, origin = self.ZOOM, self.zoom_origin
-        shift = [scale * (0.5 - o) - 0.5 for o in origin]
-        matrix = np.array([[scale, 0, shift[0]], [0, scale, shift[1]]], dtype=float)
-        if self.zoom_origin is None:
-            view = cv2.resize(self.image, self.view_size, interpolation=cv2.INTER_AREA)
-        else:
-            view = cv2.warpAffine(self.image, matrix, self.view_size, flags=cv2.INTER_LINEAR)
-
+        view = self.view.copy()
         for name, pixel in self.clicks.items():
-            x, y = (round(v) for v in matrix @ (*pixel, 1))
-            cv2.drawMarker(view, (x, y), (0, 255, 0), cv2.MARKER_CROSS, 14, 1, cv2.LINE_AA)
-            cv2.putText(view, str(self.names.index(name) + 1), (x + 8, y - 8),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1, cv2.LINE_AA)
+            self.draw_label(view, self.names.index(name) + 1, pixel)
+
+        view_width, view_height = self.view_size
+        size = self.MAGNIFIER_SIZE
+        window_width = max(view_width + size, self.MIN_WINDOW_WIDTH)
+        content_height = max(view_height, size + self.GUIDE_HEIGHT)
+        window = np.zeros((content_height + self.CAPTION_HEIGHT, window_width, 3), np.uint8)
+        window[:view_height, :view_width] = view
+        window[:size, view_width:view_width + size] = self.draw_magnifier()
+        window[size:size + self.GUIDE_HEIGHT, view_width:view_width + size] = self.draw_guide()
 
         if self.index >= len(self.names):
             prompt = "All done. Press ENTER to accept, or U to undo"
         else:
-            step = "click precisely" if self.zoom_origin is not None else "click to zoom in"
             prompt = (f"{self.index + 1}/{len(self.names)}  "
-                      f"{self.points[self.names[self.index]][0]}  ({step})")
-        view = cv2.copyMakeBorder(view, self.BANNER_HEIGHT, 0, 0,
-                                  max(0, 900 - view.shape[1]), cv2.BORDER_CONSTANT)
-        cv2.putText(view, prompt, (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
+                      f"{self.points[self.names[self.index]][0]}")
+        cv2.putText(window, prompt, (10, content_height + 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
                     (0, 255, 255), 1, cv2.LINE_AA)
-        cv2.putText(view, "U: undo / zoom out    S: skip point not in view    Q: quit", (10, 48),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 1, cv2.LINE_AA)
-        return view
+        cv2.putText(window, "Click: label point    U: undo    S: skip point not in view    Q: quit",
+                    (10, content_height + 48), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 1,
+                    cv2.LINE_AA)
+        return window
 
     def run(self):
         """
