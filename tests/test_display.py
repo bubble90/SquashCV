@@ -6,6 +6,12 @@ import pytest
 from ball_tracking import display
 from ball_tracking.display import ORANGE, YELLOW, Display
 from ball_tracking.tracker import INTERPOLATED, MEASURED, BallRow
+from camera_setup.calibrate_cameras import (
+    BACK_OUT_LINE_HEIGHT,
+    COURT_LENGTH,
+    COURT_WIDTH,
+    OUT_LINE_HEIGHT,
+)
 
 GREY = 60
 COURT_WIDTH_PX, COURT_HEIGHT_PX = display.COURT_VIEW_SIZE
@@ -72,7 +78,7 @@ def test_detections_are_marked_without_a_3d_position():
     assert colour_at(video_a, (600, 300)) == YELLOW
     assert colour_at(video_b, (900, 600)) == YELLOW
     assert not (court == YELLOW).all(axis=2).any()
-    assert text.any()
+    assert (text != display.COURT_BACKGROUND).any()
 
 
 def test_a_ball_of_a_neighbouring_frame_is_not_marked_without_a_3d_position():
@@ -105,6 +111,42 @@ def test_the_ball_moves_and_shrinks_with_distance():
     assert len(near) > 1.5 * len(far)
     assert high[:, 0].mean() < low[:, 0].mean()  # rows count downwards
     assert left[:, 1].mean() < right[:, 1].mean()
+
+
+def test_the_trail_fades_into_the_picture_behind_it():
+    image = np.full((100, 400, 3), 200, np.uint8)
+    display.draw_trail(image, [(20 + 50 * index, 50) for index in range(8)])
+    # The change in blue, which yellow has none of, in the middle of each part
+    changes = [200 - int(image[50, 45 + 50 * index, 0]) for index in range(7)]
+    assert changes == sorted(changes)
+    assert 0 < changes[0] < 80 and changes[-1] == 200
+
+
+def test_the_whole_court_is_in_view():
+    camera = display.court_view_camera()
+    corners = [
+        (x, *corner)
+        for x in (0, COURT_WIDTH)
+        for corner in (
+            (0, 0),
+            (0, BACK_OUT_LINE_HEIGHT),
+            (COURT_LENGTH, 0),
+            (COURT_LENGTH, OUT_LINE_HEIGHT),
+        )
+    ]
+    pixels = display.court_to_view(camera, corners)
+    assert (pixels > 0).all() and (pixels < display.COURT_VIEW_SIZE).all()
+
+
+def test_the_court_has_a_wooden_floor_and_light_walls():
+    camera = display.court_view_camera()
+    court = display.draw_empty_court(camera)
+    # Beside the middle of the front floor, and in the middle of the front and a side wall
+    spots = [(2.93, 7, 0), (3.2, COURT_LENGTH, 3), (0, 7, 1.5)]
+    columns, rows = display.court_to_view(camera, spots).round().astype(int).T
+    floor, front_wall, side_wall = court[rows, columns].astype(int)
+    assert floor[2] > floor[1] > floor[0]  # brown, in BGR
+    assert front_wall.min() > side_wall.min() > 180
 
 
 def test_a_video_without_a_frame_near_the_row_is_black():

@@ -174,6 +174,13 @@ class PointPickerTest(unittest.TestCase):
         self.assertAlmostEqual(np.nonzero(red[20])[0].mean(), 150, delta=1)
         self.assertAlmostEqual(np.nonzero(red[:, 20])[0].mean(), 150, delta=1)
 
+    def test_the_cross_in_the_magnifier_covers_little_of_the_image(self):
+        self.move(600, 300)
+        magnifier = self.magnifier()
+        self.assertEqual(magnifier[150, 150].tolist(), [0, 255, 0])
+        rows, columns = np.nonzero((magnifier != 90).any(axis=2))
+        self.assertLessEqual(max(np.ptp(rows), np.ptp(columns)), 24)
+
     def test_magnifier_works_at_the_corners_of_the_image(self):
         # Of the four quarters of the magnifier, only the one inside the image is not black
         quarters = [(100, 100), (200, 100), (100, 200), (200, 200)]

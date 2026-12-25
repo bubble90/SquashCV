@@ -35,7 +35,6 @@ import argparse
 import itertools
 import json
 import sys
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +53,12 @@ BACK_OUT_LINE_HEIGHT = (
     2.13  # the side wall out lines slope down to this at the back wall
 )
 LINE_WIDTH = 0.05
+
+# BGR colour around the drawn court
+COURT_BACKGROUND = (45, 32, 24)
+
+# Floorboards across the width of the drawn court
+FLOORBOARD_COUNT = 24
 
 # DLT has 11 unknowns and each point gives 2 equations
 MIN_POINTS = 6
@@ -173,44 +178,35 @@ def load_frame(file_path: Path, time_seconds: float = 0.0) -> np.ndarray:
 # --------------------------------------------------------------------------
 
 
-def draw_court_guide(
-    points: CourtPoints, size: tuple[int, int]
-) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+def draw_solid_court(
+    camera: dict[str, np.ndarray], size: tuple[int, int], tin_height: float = TIN_HEIGHT
+) -> np.ndarray:
     """
-    Draw a 3D court seen from above and behind the back wall, to show where the points are.
+    Draw the court with its floor, walls and lines, as a camera behind the back wall sees it.
 
     Arguments:
-    points: (dict) output of court_points
+    camera: (dict) K, R and t of the camera
     size: (tuple) width and height of the drawing in pixels
+    tin_height: (float) floor to the top edge of the tin in metres
 
     Return:
-    (tuple) BGR image, and a dict of point name -> (x, y) pixel in it
+    (np.ndarray) BGR image
     """
 
-    # A camera in the middle of the court's width, tilted down. Its numbers were chosen so that
-    # the court fills a drawing of 300 x 350 pixels.
     width, height = size
-    position, tilt = np.array([COURT_WIDTH / 2, -7.0, 9.0]), np.radians(34)
-    rotation = np.array(
-        [[1, 0, 0], [0, -np.sin(tilt), -np.cos(tilt)], [0, np.cos(tilt), -np.sin(tilt)]]
-    )
-    focal = 1.38 * width
-    k = np.array([[focal, 0, (width - 1) / 2], [0, focal, (height - 1) / 2], [0, 0, 1]])
-
-    def to_pixels(world: Sequence[Sequence[float]]) -> np.ndarray:
-        return project(np.array(world, dtype=float), k, rotation, -rotation @ position)
-
     # Drawn at 4 times the size and then shrunk, which gives smooth edges
     enlargement = 4
-    guide = np.full(
-        (height * enlargement, width * enlargement, 3), (45, 32, 24), np.uint8
+    court = np.full(
+        (height * enlargement, width * enlargement, 3), COURT_BACKGROUND, np.uint8
     )
 
     def fill(
         colour: tuple[int, int, int], *corners: tuple[float, float, float]
     ) -> None:
-        pixels = (to_pixels(corners) + 0.5) * enlargement - 0.5
-        cv2.fillPoly(guide, [pixels.round().astype(np.int32)], colour)
+        world = np.array(corners, dtype=float)
+        pixels = project(world, camera["K"], camera["R"], camera["t"])
+        pixels = (pixels + 0.5) * enlargement - 0.5
+        cv2.fillPoly(court, [pixels.round().astype(np.int32)], colour)
 
     w, l, s, box = COURT_WIDTH, COURT_LENGTH, SHORT_LINE_Y, SERVICE_BOX_SIZE
     front_height, back_height, line_width = (
@@ -218,11 +214,13 @@ def draw_court_guide(
         BACK_OUT_LINE_HEIGHT,
         LINE_WIDTH,
     )
-    tin_height = points["left_tin"][1][2]
     front_wall, side_wall, tin = (240, 240, 240), (205, 205, 205), (150, 150, 150)
-    floor, red = (125, 175, 215), (45, 45, 200)
+    floor, board_gap, red = (125, 175, 215), (105, 152, 190), (45, 45, 200)
 
     fill(floor, (0, 0, 0), (w, 0, 0), (w, l, 0), (0, l, 0))
+    # Thin gaps between the floorboards, which run from the back wall to the front wall
+    for x in np.arange(1, FLOORBOARD_COUNT) * w / FLOORBOARD_COUNT:
+        fill(board_gap, (x, 0, 0), (x + 0.015, 0, 0), (x + 0.015, l, 0), (x, l, 0))
     fill(front_wall, (0, l, 0), (w, l, 0), (w, l, front_height), (0, l, front_height))
     fill(tin, (0, l, 0), (w, l, 0), (w, l, tin_height), (0, l, tin_height))
     for x in (0, w):
@@ -271,8 +269,37 @@ def draw_court_guide(
             (wall_x, s - box - line_width, 0),
         )
 
-    guide = cv2.resize(guide, size, interpolation=cv2.INTER_AREA)
-    pixels = to_pixels([position_m for _, position_m in points.values()])
+    return cv2.resize(court, size, interpolation=cv2.INTER_AREA)
+
+
+def draw_court_guide(
+    points: CourtPoints, size: tuple[int, int]
+) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """
+    Draw a 3D court seen from above and behind the back wall, to show where the points are.
+
+    Arguments:
+    points: (dict) output of court_points
+    size: (tuple) width and height of the drawing in pixels
+
+    Return:
+    (tuple) BGR image, and a dict of point name -> (x, y) pixel in it
+    """
+
+    # A camera in the middle of the court's width, tilted down. Its numbers were chosen so that
+    # the court fills a drawing of 300 x 350 pixels.
+    width, height = size
+    position, tilt = np.array([COURT_WIDTH / 2, -7.0, 9.0]), np.radians(34)
+    rotation = np.array(
+        [[1, 0, 0], [0, -np.sin(tilt), -np.cos(tilt)], [0, np.cos(tilt), -np.sin(tilt)]]
+    )
+    focal = 1.38 * width
+    k = np.array([[focal, 0, (width - 1) / 2], [0, focal, (height - 1) / 2], [0, 0, 1]])
+
+    camera = {"K": k, "R": rotation, "t": -rotation @ position}
+    guide = draw_solid_court(camera, size, tin_height=points["left_tin"][1][2])
+    world = np.array([position_m for _, position_m in points.values()])
+    pixels = project(world, k, rotation, camera["t"])
     return guide, dict(zip(points, pixels))
 
 
@@ -374,7 +401,7 @@ class PointPicker:
             self.image, matrix, (size, size), flags=cv2.INTER_LINEAR
         )
         # The black outline keeps the cross visible on any background
-        for colour, length, thickness in (((0, 0, 0), 40, 7), ((0, 255, 0), 36, 3)):
+        for colour, length, thickness in (((0, 0, 0), 18, 3), ((0, 255, 0), 16, 1)):
             cv2.drawMarker(
                 magnifier, (centre, centre), colour, cv2.MARKER_CROSS, length, thickness
             )

@@ -16,11 +16,9 @@ from ball_tracking.timed_frames import TRACKING_LONG_SIDE
 from ball_tracking.tracker import INTERPOLATED, MAX_DELAY_SECONDS, BallRow
 from camera_setup.calibrate_cameras import (
     BACK_OUT_LINE_HEIGHT,
-    COURT_LENGTH,
+    COURT_BACKGROUND,
     COURT_WIDTH,
-    OUT_LINE_HEIGHT,
-    court_points,
-    draw_overlay,
+    draw_solid_court,
     project,
 )
 
@@ -36,10 +34,10 @@ YELLOW = (0, 255, 255)
 ORANGE = (0, 128, 255)
 WHITE = (255, 255, 255)
 SHADOW_GREY = (110, 110, 110)
-WALL_GREY = (90, 90, 90)
+GLASS_WHITE = (250, 245, 235)
 
-# Rows that stay visible as a trail, about half a second
-TRAIL_ROWS = 15
+# Rows that stay visible as a trail, about a quarter of a second
+TRAIL_ROWS = 8
 
 # Frames kept per video until their row is ready. Videos are tracked at up to 45 fps, and a few
 # frames more are read before a row comes out.
@@ -48,15 +46,15 @@ MAX_WAITING_FRAMES = round(45 * MAX_DELAY_SECONDS) + 10
 # A video frame further from its row than this is not shown
 MAX_FRAME_DISTANCE_SECONDS = 0.11
 
-# Where the court is seen from, in court metres
-VIEW_POSITION_M = (5.6, -6.5, 6.5)
-VIEW_TARGET_M = (2.5, 4.4, 0.9)
-VIEW_FOCAL_LENGTH = 800.0
+# Where the court is seen from, in court metres. Chosen so that the whole court fills the view.
+VIEW_POSITION_M = (3.2, -5.5, 7.5)
+VIEW_TARGET_M = (3.2, 4.9, 0.9)
+VIEW_FOCAL_LENGTH = 780.0
 
-# Six times the real size, to be easy to see
-DRAWN_BALL_RADIUS_M = 0.12
+# Three times the real size, to be easy to see
+DRAWN_BALL_RADIUS_M = 0.06
 
-BALL_MARK_RADIUS = 6
+BALL_MARK_RADIUS = 3
 
 # A detection this close to an estimated position is the ball, in pixels at tracking resolution. The
 # video frame can be up to half a frame away in time, in which a fast ball moves this far.
@@ -247,24 +245,34 @@ def draw_trail(
     image: np.ndarray, points: Sequence[Sequence[float] | np.ndarray | None]
 ) -> None:
     """
-    Draw the recent path of the ball, darker and thinner the older it is.
+    Draw the recent path of the ball, fainter and thinner the older it is.
 
     Arguments:
     image: (np.ndarray) BGR image to draw on
     points: (list) (x, y) in the image, oldest first. The path is broken where one is None.
     """
 
+    # How much of the trail's colour each pixel gets, from 0 to 255
+    opacity = np.zeros(image.shape[:2], np.uint8)
     for index in range(1, len(points)):
         start, end = points[index - 1], points[index]
         if start is None or end is None:
             continue
-        # From near 0 for the oldest to 1 for the newest
+        # 1 for the newest part, and less the older it is
         freshness = 1 - (len(points) - 1 - index) / TRAIL_ROWS
-        colour = tuple(round(channel * freshness) for channel in YELLOW)
-        thickness = max(1, round(4 * freshness))
         cv2.line(
-            image, whole_pixel(start), whole_pixel(end), colour, thickness, cv2.LINE_AA
+            opacity,
+            whole_pixel(start),
+            whole_pixel(end),
+            round(255 * freshness),
+            max(1, round(2 * freshness)),
+            cv2.LINE_AA,
         )
+
+    # Only the few pixels on the trail are mixed, which is much faster than the whole image
+    rows, columns = np.nonzero(opacity)
+    share = opacity[rows, columns, None] / 255
+    image[rows, columns] = (1 - share) * image[rows, columns] + share * np.array(YELLOW)
 
 
 def whole_pixel(point: Sequence[float] | np.ndarray) -> tuple[int, int]:
@@ -334,36 +342,21 @@ def draw_empty_court(camera: dict[str, np.ndarray]) -> np.ndarray:
     (np.ndarray) BGR image of COURT_VIEW_SIZE
     """
 
-    width, height = COURT_VIEW_SIZE
-    court = np.zeros((height, width, 3), np.uint8)
+    court = draw_solid_court(camera, COURT_VIEW_SIZE)
 
-    front_wall = [
-        (0, COURT_LENGTH, 0),
-        (COURT_WIDTH, COURT_LENGTH, 0),
-        (COURT_WIDTH, COURT_LENGTH, OUT_LINE_HEIGHT),
-        (0, COURT_LENGTH, OUT_LINE_HEIGHT),
-    ]
-    back_wall = [
+    # The back wall is glass, so it only brightens what is behind it a little
+    corners = [
         (0, 0, 0),
         (COURT_WIDTH, 0, 0),
         (COURT_WIDTH, 0, BACK_OUT_LINE_HEIGHT),
         (0, 0, BACK_OUT_LINE_HEIGHT),
     ]
-    side_walls = [
-        [
-            (x, 0, 0),
-            (x, COURT_LENGTH, 0),
-            (x, COURT_LENGTH, OUT_LINE_HEIGHT),
-            (x, 0, BACK_OUT_LINE_HEIGHT),
-        ]
-        for x in (0, COURT_WIDTH)
-    ]
-    for wall in (front_wall, back_wall, *side_walls):
-        corners = court_to_view(camera, wall).round().astype(np.int32)
-        cv2.polylines(court, [corners], True, WALL_GREY, 1, cv2.LINE_AA)
-
-    # The floor and front wall lines, without any clicked points
-    return draw_overlay(court, camera, {}, court_points())
+    outline = court_to_view(camera, corners).round().astype(np.int32)
+    glass = court.copy()
+    cv2.fillPoly(glass, [outline], GLASS_WHITE)
+    court = cv2.addWeighted(court, 0.8, glass, 0.2, 0)
+    cv2.polylines(court, [outline], True, GLASS_WHITE, 1, cv2.LINE_AA)
+    return court
 
 
 def draw_court(
@@ -416,6 +409,8 @@ def draw_court(
     # True perspective: the ball looks smaller further away
     depth_m = camera["R"][2] @ position_m + camera["t"][2]
     radius = round(VIEW_FOCAL_LENGTH * DRAWN_BALL_RADIUS_M / depth_m)
+    # The dark edge keeps it visible on the light walls
+    cv2.circle(court, ball_centre, radius + 1, COURT_BACKGROUND, -1, cv2.LINE_AA)
     cv2.circle(court, ball_centre, radius, YELLOW, -1, cv2.LINE_AA)
     return court
 
@@ -432,7 +427,7 @@ def draw_position_text(position_m: tuple[float, float, float] | None) -> np.ndar
     """
 
     width, height = TEXT_VIEW_SIZE
-    view = np.zeros((height, width, 3), np.uint8)
+    view = np.full((height, width, 3), COURT_BACKGROUND, np.uint8)
     if position_m is None:
         text = "no position"
     else:
