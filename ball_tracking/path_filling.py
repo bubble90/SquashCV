@@ -22,6 +22,7 @@ NOISE_M = 0.01
 # Trust in a sight line drops with distance; 1.5 resists wrong detections much better than 1.
 SIGHT_LINE_WEIGHT_POWER = 1.5
 
+
 def fill_path(times, positions_before, positions_after, sight_lines):
     """
     Estimate the positions in a gap.

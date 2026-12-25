@@ -42,12 +42,14 @@ import numpy as np
 # Singles court dimensions in metres (World Squash specifications)
 COURT_WIDTH = 6.40
 COURT_LENGTH = 9.75
-SHORT_LINE_Y = 4.26        # back wall to the back edge of the short line
-SERVICE_BOX_SIZE = 1.60    # inside width and length of a service box
-TIN_HEIGHT = 0.48          # floor to the top edge of the tin
+SHORT_LINE_Y = 4.26  # back wall to the back edge of the short line
+SERVICE_BOX_SIZE = 1.60  # inside width and length of a service box
+TIN_HEIGHT = 0.48  # floor to the top edge of the tin
 SERVICE_LINE_HEIGHT = 1.78  # floor to the bottom edge of the service line
-OUT_LINE_HEIGHT = 4.57     # floor to the bottom edge of the front wall out line
-BACK_OUT_LINE_HEIGHT = 2.13  # the side wall out lines slope down to this at the back wall
+OUT_LINE_HEIGHT = 4.57  # floor to the bottom edge of the front wall out line
+BACK_OUT_LINE_HEIGHT = (
+    2.13  # the side wall out lines slope down to this at the back wall
+)
 LINE_WIDTH = 0.05
 
 # DLT has 11 unknowns and each point gives 2 equations
@@ -84,33 +86,49 @@ def court_points(tin_height=TIN_HEIGHT):
     for side, x in (("left", 0.0), ("right", COURT_WIDTH)):
         label = side.upper()
         points[f"{side}_back_corner"] = (
-            f"{label} back corner: floor meets side wall and back wall", (x, 0.0, 0.0))
+            f"{label} back corner: floor meets side wall and back wall",
+            (x, 0.0, 0.0),
+        )
         points[f"{side}_short_line"] = (
-            f"{label} short line: its BACK edge meets the side wall", (x, SHORT_LINE_Y, 0.0))
+            f"{label} short line: its BACK edge meets the side wall",
+            (x, SHORT_LINE_Y, 0.0),
+        )
         points[f"{side}_tin"] = (
-            f"{label} front corner: TOP edge of the tin", (x, COURT_LENGTH, tin_height))
+            f"{label} front corner: TOP edge of the tin",
+            (x, COURT_LENGTH, tin_height),
+        )
         points[f"{side}_service_line"] = (
             f"{label} front corner: BOTTOM edge of the service line",
-            (x, COURT_LENGTH, SERVICE_LINE_HEIGHT))
+            (x, COURT_LENGTH, SERVICE_LINE_HEIGHT),
+        )
         points[f"{side}_out_line"] = (
             f"{label} front corner: BOTTOM edge of the out line",
-            (x, COURT_LENGTH, OUT_LINE_HEIGHT))
+            (x, COURT_LENGTH, OUT_LINE_HEIGHT),
+        )
 
     # The box is 1.60 m square inside its lines, so its inside corners are the exact ones
     box_back_y = SHORT_LINE_Y - SERVICE_BOX_SIZE
-    for side, x, box_x in (("left", 0.0, SERVICE_BOX_SIZE),
-                           ("right", COURT_WIDTH, COURT_WIDTH - SERVICE_BOX_SIZE)):
+    for side, x, box_x in (
+        ("left", 0.0, SERVICE_BOX_SIZE),
+        ("right", COURT_WIDTH, COURT_WIDTH - SERVICE_BOX_SIZE),
+    ):
         label = side.upper()
         points[f"{side}_box_front_inner"] = (
-            f"{label} service box: INSIDE corner at the short line", (box_x, SHORT_LINE_Y, 0.0))
+            f"{label} service box: INSIDE corner at the short line",
+            (box_x, SHORT_LINE_Y, 0.0),
+        )
         points[f"{side}_box_back_inner"] = (
             f"{label} service box: INSIDE corner nearest the back wall and mid-court",
-            (box_x, box_back_y, 0.0))
+            (box_x, box_back_y, 0.0),
+        )
         points[f"{side}_box_back_wall"] = (
             f"{label} service box: INSIDE corner at the side wall, back line",
-            (x, box_back_y, 0.0))
-    points["t"] = ("T: middle of the half-court line, at the BACK edge of the short line",
-                   (COURT_WIDTH / 2, SHORT_LINE_Y, 0.0))
+            (x, box_back_y, 0.0),
+        )
+    points["t"] = (
+        "T: middle of the half-court line, at the BACK edge of the short line",
+        (COURT_WIDTH / 2, SHORT_LINE_Y, 0.0),
+    )
     return points
 
 
@@ -144,6 +162,7 @@ def load_frame(file_path, time_seconds=0.0):
 # Manual labelling
 # --------------------------------------------------------------------------
 
+
 def draw_court_guide(points, size):
     """
     Draw a 3D court seen from above and behind the back wall, to show where the points are.
@@ -160,9 +179,9 @@ def draw_court_guide(points, size):
     # the court fills a drawing of 300 x 350 pixels.
     width, height = size
     position, tilt = np.array([COURT_WIDTH / 2, -7.0, 9.0]), np.radians(34)
-    rotation = np.array([[1, 0, 0],
-                         [0, -np.sin(tilt), -np.cos(tilt)],
-                         [0, np.cos(tilt), -np.sin(tilt)]])
+    rotation = np.array(
+        [[1, 0, 0], [0, -np.sin(tilt), -np.cos(tilt)], [0, np.cos(tilt), -np.sin(tilt)]]
+    )
     focal = 1.38 * width
     k = np.array([[focal, 0, (width - 1) / 2], [0, focal, (height - 1) / 2], [0, 0, 1]])
 
@@ -171,14 +190,20 @@ def draw_court_guide(points, size):
 
     # Drawn at 4 times the size and then shrunk, which gives smooth edges
     enlargement = 4
-    guide = np.full((height * enlargement, width * enlargement, 3), (45, 32, 24), np.uint8)
+    guide = np.full(
+        (height * enlargement, width * enlargement, 3), (45, 32, 24), np.uint8
+    )
 
     def fill(colour, *corners):
         pixels = (to_pixels(corners) + 0.5) * enlargement - 0.5
         cv2.fillPoly(guide, [pixels.round().astype(np.int32)], colour)
 
     w, l, s, box = COURT_WIDTH, COURT_LENGTH, SHORT_LINE_Y, SERVICE_BOX_SIZE
-    front_height, back_height, line_width = OUT_LINE_HEIGHT, BACK_OUT_LINE_HEIGHT, LINE_WIDTH
+    front_height, back_height, line_width = (
+        OUT_LINE_HEIGHT,
+        BACK_OUT_LINE_HEIGHT,
+        LINE_WIDTH,
+    )
     tin_height = points["left_tin"][1][2]
     front_wall, side_wall, tin = (240, 240, 240), (205, 205, 205), (150, 150, 150)
     floor, red = (125, 175, 215), (45, 45, 200)
@@ -188,22 +213,49 @@ def draw_court_guide(points, size):
     fill(tin, (0, l, 0), (w, l, 0), (w, l, tin_height), (0, l, tin_height))
     for x in (0, w):
         fill(side_wall, (x, 0, 0), (x, l, 0), (x, l, front_height), (x, 0, back_height))
-        fill(red, (x, 0, back_height), (x, l, front_height),
-             (x, l, front_height + line_width), (x, 0, back_height + line_width))
+        fill(
+            red,
+            (x, 0, back_height),
+            (x, l, front_height),
+            (x, l, front_height + line_width),
+            (x, 0, back_height + line_width),
+        )
 
     # The tin is labelled on its top edge, and the lines above it on their bottom edge
     for bottom in (tin_height - line_width, SERVICE_LINE_HEIGHT, front_height):
-        fill(red, (0, l, bottom), (w, l, bottom), (w, l, bottom + line_width),
-             (0, l, bottom + line_width))
+        fill(
+            red,
+            (0, l, bottom),
+            (w, l, bottom),
+            (w, l, bottom + line_width),
+            (0, l, bottom + line_width),
+        )
     fill(red, (0, s, 0), (w, s, 0), (w, s + line_width, 0), (0, s + line_width, 0))
-    fill(red, ((w - line_width) / 2, 0, 0), ((w + line_width) / 2, 0, 0),
-         ((w + line_width) / 2, s, 0), ((w - line_width) / 2, s, 0))
-    for wall_x, inner_x, outer_x in ((0, box, box + line_width),
-                                     (w, w - box, w - box - line_width)):
-        fill(red, (inner_x, s, 0), (outer_x, s, 0), (outer_x, s - box - line_width, 0),
-             (inner_x, s - box - line_width, 0))
-        fill(red, (wall_x, s - box, 0), (outer_x, s - box, 0), (outer_x, s - box - line_width, 0),
-             (wall_x, s - box - line_width, 0))
+    fill(
+        red,
+        ((w - line_width) / 2, 0, 0),
+        ((w + line_width) / 2, 0, 0),
+        ((w + line_width) / 2, s, 0),
+        ((w - line_width) / 2, s, 0),
+    )
+    for wall_x, inner_x, outer_x in (
+        (0, box, box + line_width),
+        (w, w - box, w - box - line_width),
+    ):
+        fill(
+            red,
+            (inner_x, s, 0),
+            (outer_x, s, 0),
+            (outer_x, s - box - line_width, 0),
+            (inner_x, s - box - line_width, 0),
+        )
+        fill(
+            red,
+            (wall_x, s - box, 0),
+            (outer_x, s - box, 0),
+            (outer_x, s - box - line_width, 0),
+            (wall_x, s - box - line_width, 0),
+        )
 
     guide = cv2.resize(guide, size, interpolation=cv2.INTER_AREA)
     pixels = to_pixels([position_m for _, position_m in points.values()])
@@ -221,8 +273,8 @@ class PointPicker:
 
     MAX_VIEW = (1160, 720)  # with the magnifier, this fits a 13-inch laptop screen
     MAGNIFIER_SIZE = 300  # width and height in display pixels
-    MAGNIFIER_ZOOM = 5    # how much larger than the view the magnifier shows the image
-    GUIDE_HEIGHT = 350    # it is as wide as the magnifier
+    MAGNIFIER_ZOOM = 5  # how much larger than the view the magnifier shows the image
+    GUIDE_HEIGHT = 350  # it is as wide as the magnifier
     CAPTION_HEIGHT = 60
     MIN_WINDOW_WIDTH = 900  # room for the caption beside an upright image
 
@@ -238,15 +290,16 @@ class PointPicker:
         self.points = points
         self.names = list(points)
         self.title = title
-        self.clicks = {}   # point name -> (x, y) in image pixels
-        self.index = 0     # which point is being asked for
+        self.clicks = {}  # point name -> (x, y) in image pixels
+        self.index = 0  # which point is being asked for
         self.cursor = (0, 0)  # in view pixels
         height, width = image.shape[:2]
         self.scale = min(self.MAX_VIEW[0] / width, self.MAX_VIEW[1] / height, 1.0)
         self.view_size = (round(width * self.scale), round(height * self.scale))
         self.view = cv2.resize(image, self.view_size, interpolation=cv2.INTER_AREA)
         self.empty_guide, self.guide_pixels = draw_court_guide(
-            points, (self.MAGNIFIER_SIZE, self.GUIDE_HEIGHT))
+            points, (self.MAGNIFIER_SIZE, self.GUIDE_HEIGHT)
+        )
 
     def cursor_pixel(self):
         """
@@ -300,10 +353,14 @@ class PointPicker:
         centre = size // 2
         x, y = self.cursor_pixel()
         matrix = np.array([[zoom, 0, centre - zoom * x], [0, zoom, centre - zoom * y]])
-        magnifier = cv2.warpAffine(self.image, matrix, (size, size), flags=cv2.INTER_LINEAR)
+        magnifier = cv2.warpAffine(
+            self.image, matrix, (size, size), flags=cv2.INTER_LINEAR
+        )
         # The black outline keeps the cross visible on any background
         for colour, length, thickness in (((0, 0, 0), 40, 7), ((0, 255, 0), 36, 3)):
-            cv2.drawMarker(magnifier, (centre, centre), colour, cv2.MARKER_CROSS, length, thickness)
+            cv2.drawMarker(
+                magnifier, (centre, centre), colour, cv2.MARKER_CROSS, length, thickness
+            )
         return magnifier
 
     def draw_guide(self):
@@ -344,8 +401,16 @@ class PointPicker:
         for colour, extra in (((0, 0, 0), 3), ((0, 255, 0), 0)):
             cv2.circle(view, (x, y), 12, colour, 2 + extra, cv2.LINE_AA)
             cv2.circle(view, (x, y), 2 + extra // 2, colour, -1, cv2.LINE_AA)
-            cv2.putText(view, str(number), (text_x, text_y), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
-                        colour, 2 + extra, cv2.LINE_AA)
+            cv2.putText(
+                view,
+                str(number),
+                (text_x, text_y),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.8,
+                colour,
+                2 + extra,
+                cv2.LINE_AA,
+            )
 
     def render(self):
         """
@@ -364,21 +429,42 @@ class PointPicker:
         size = self.MAGNIFIER_SIZE
         window_width = max(view_width + size, self.MIN_WINDOW_WIDTH)
         content_height = max(view_height, size + self.GUIDE_HEIGHT)
-        window = np.zeros((content_height + self.CAPTION_HEIGHT, window_width, 3), np.uint8)
+        window = np.zeros(
+            (content_height + self.CAPTION_HEIGHT, window_width, 3), np.uint8
+        )
         window[:view_height, :view_width] = view
-        window[:size, view_width:view_width + size] = self.draw_magnifier()
-        window[size:size + self.GUIDE_HEIGHT, view_width:view_width + size] = self.draw_guide()
+        window[:size, view_width : view_width + size] = self.draw_magnifier()
+        window[size : size + self.GUIDE_HEIGHT, view_width : view_width + size] = (
+            self.draw_guide()
+        )
 
         if self.index >= len(self.names):
             prompt = "All done. Press ENTER to accept, or U to undo"
         else:
-            prompt = (f"{self.index + 1}/{len(self.names)}  "
-                      f"{self.points[self.names[self.index]][0]}")
-        cv2.putText(window, prompt, (10, content_height + 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
-                    (0, 255, 255), 1, cv2.LINE_AA)
-        cv2.putText(window, "Click: label point    U: undo    S: skip point not in view    Q: quit",
-                    (10, content_height + 48), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 1,
-                    cv2.LINE_AA)
+            prompt = (
+                f"{self.index + 1}/{len(self.names)}  "
+                f"{self.points[self.names[self.index]][0]}"
+            )
+        cv2.putText(
+            window,
+            prompt,
+            (10, content_height + 24),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.6,
+            (0, 255, 255),
+            1,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            window,
+            "Click: label point    U: undo    S: skip point not in view    Q: quit",
+            (10, content_height + 48),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.5,
+            (200, 200, 200),
+            1,
+            cv2.LINE_AA,
+        )
         return window
 
     def run(self):
@@ -402,8 +488,10 @@ class PointPicker:
                     self.skip()
                 elif key in (13, 10) and self.index >= len(self.names):
                     return self.clicks
-                elif (key in (ord("q"), ord("Q"), 27)
-                      or cv2.getWindowProperty(self.title, cv2.WND_PROP_VISIBLE) < 1):
+                elif (
+                    key in (ord("q"), ord("Q"), 27)
+                    or cv2.getWindowProperty(self.title, cv2.WND_PROP_VISIBLE) < 1
+                ):
                     raise CalibrationError("labelling was cancelled")
         finally:
             cv2.destroyAllWindows()
@@ -413,6 +501,7 @@ class PointPicker:
 # --------------------------------------------------------------------------
 # Calibration
 # --------------------------------------------------------------------------
+
 
 def normalising_transform(points):
     """
@@ -449,7 +538,9 @@ def solve_dlt(world, pixels):
     """
 
     if len(world) < MIN_POINTS:
-        raise CalibrationError(f"DLT needs at least {MIN_POINTS} points, got {len(world)}")
+        raise CalibrationError(
+            f"DLT needs at least {MIN_POINTS} points, got {len(world)}"
+        )
     world_transform = normalising_transform(world)
     pixel_transform = normalising_transform(pixels)
     world_h = np.column_stack((world, np.ones(len(world)))) @ world_transform.T
@@ -462,15 +553,19 @@ def solve_dlt(world, pixels):
     _, singular_values, vt = np.linalg.svd(np.array(rows))
     # A second near-zero singular value means more than one camera fits the points
     if singular_values[10] < 1e-3 * singular_values[0]:
-        raise CalibrationError("the labelled points do not determine the camera: label more "
-                               "points, on both the floor and the front wall")
+        raise CalibrationError(
+            "the labelled points do not determine the camera: label more "
+            "points, on both the floor and the front wall"
+        )
 
     projection = np.linalg.inv(pixel_transform) @ vt[-1].reshape(3, 4) @ world_transform
     if np.linalg.det(projection[:, :3]) < 0:
         projection = -projection
     if np.any(np.column_stack((world, np.ones(len(world)))) @ projection[2] <= 0):
-        raise CalibrationError("the points only fit a mirrored court: check that left and right "
-                               "are as seen facing the front wall")
+        raise CalibrationError(
+            "the points only fit a mirrored court: check that left and right "
+            "are as seen facing the front wall"
+        )
     return projection
 
 
@@ -516,7 +611,7 @@ def rms_error(world, pixels, k, rotation, translation):
     """
 
     residuals = project(world, k, rotation, translation) - pixels
-    return float(np.sqrt((residuals ** 2).sum(axis=1).mean()))
+    return float(np.sqrt((residuals**2).sum(axis=1).mean()))
 
 
 def solve_pnp(world, pixels, k):
@@ -551,11 +646,15 @@ def calibrate(world, pixels, image_size):
     dlt_K and dlt_rms_px
     """
 
-    dlt_k, dlt_rotation, dlt_translation = decompose_projection(solve_dlt(world, pixels))
+    dlt_k, dlt_rotation, dlt_translation = decompose_projection(
+        solve_dlt(world, pixels)
+    )
     width, height = image_size
 
     def intrinsics(focal):
-        return np.array([[focal, 0, (width - 1) / 2], [0, focal, (height - 1) / 2], [0, 0, 1.0]])
+        return np.array(
+            [[focal, 0, (width - 1) / 2], [0, focal, (height - 1) / 2], [0, 0, 1.0]]
+        )
 
     def pnp_error(log_focal):
         k = intrinsics(np.exp(log_focal))
@@ -573,9 +672,13 @@ def calibrate(world, pixels, image_size):
     k = intrinsics(np.exp(centre))
     pose = solve_pnp(world, pixels, k)
     if pose is None:
-        raise CalibrationError("solvePnP found no valid pose: check the labelled points")
+        raise CalibrationError(
+            "solvePnP found no valid pose: check the labelled points"
+        )
     return {
-        "K": k, "R": pose[0], "t": pose[1],
+        "K": k,
+        "R": pose[0],
+        "t": pose[1],
         "rms_px": rms_error(world, pixels, k, *pose),
         "errors_px": np.linalg.norm(project(world, k, *pose) - pixels, axis=1),
         "dlt_K": dlt_k,
@@ -586,6 +689,7 @@ def calibrate(world, pixels, image_size):
 # --------------------------------------------------------------------------
 # Output
 # --------------------------------------------------------------------------
+
 
 def draw_overlay(image, camera, clicks, points):
     """
@@ -602,9 +706,15 @@ def draw_overlay(image, camera, clicks, points):
     """
 
     w, l, s = COURT_WIDTH, COURT_LENGTH, SHORT_LINE_Y
-    segments = [((0, 0, 0), (w, 0, 0)), ((0, 0, 0), (0, l, 0)), ((w, 0, 0), (w, l, 0)),
-                ((0, s, 0), (w, s, 0)), ((w / 2, 0, 0), (w / 2, s, 0)),
-                ((0, l, 0), (0, l, OUT_LINE_HEIGHT)), ((w, l, 0), (w, l, OUT_LINE_HEIGHT))]
+    segments = [
+        ((0, 0, 0), (w, 0, 0)),
+        ((0, 0, 0), (0, l, 0)),
+        ((w, 0, 0), (w, l, 0)),
+        ((0, s, 0), (w, s, 0)),
+        ((w / 2, 0, 0), (w / 2, s, 0)),
+        ((0, l, 0), (0, l, OUT_LINE_HEIGHT)),
+        ((w, l, 0), (w, l, OUT_LINE_HEIGHT)),
+    ]
     box_back_y = s - SERVICE_BOX_SIZE
     for wall_x, box_x in ((0, SERVICE_BOX_SIZE), (w, w - SERVICE_BOX_SIZE)):
         segments.append(((box_x, s, 0), (box_x, box_back_y, 0)))
@@ -626,11 +736,24 @@ def draw_overlay(image, camera, clicks, points):
         pixels = project(line, camera["K"], camera["R"], camera["t"])
         for a, b in zip(pixels, pixels[1:]):
             if max(np.abs(a).max(), np.abs(b).max()) < limit:
-                cv2.line(overlay, tuple(int(v) for v in a.round()),
-                         tuple(int(v) for v in b.round()), (0, 255, 0), thickness, cv2.LINE_AA)
+                cv2.line(
+                    overlay,
+                    tuple(int(v) for v in a.round()),
+                    tuple(int(v) for v in b.round()),
+                    (0, 255, 0),
+                    thickness,
+                    cv2.LINE_AA,
+                )
     for pixel in clicks.values():
-        cv2.drawMarker(overlay, tuple(round(v) for v in pixel), (0, 0, 255),
-                       cv2.MARKER_CROSS, 12 * thickness, thickness, cv2.LINE_AA)
+        cv2.drawMarker(
+            overlay,
+            tuple(round(v) for v in pixel),
+            (0, 0, 255),
+            cv2.MARKER_CROSS,
+            12 * thickness,
+            thickness,
+            cv2.LINE_AA,
+        )
     return overlay
 
 
@@ -659,8 +782,10 @@ def calibrate_view(file_path, image, clicks, points):
     with np.printoptions(precision=4, suppress=True):
         print(f"K =\n{camera['K']}\nR =\n{camera['R']}\nt = {camera['t']}")
         print(f"camera position (m) = {position}")
-    print(f"reprojection error: {camera['rms_px']:.2f} px RMS "
-          f"(DLT alone: {camera['dlt_rms_px']:.2f} px)")
+    print(
+        f"reprojection error: {camera['rms_px']:.2f} px RMS "
+        f"(DLT alone: {camera['dlt_rms_px']:.2f} px)"
+    )
     for name, error in zip(names, camera["errors_px"]):
         print(f"  {name:20s} {error:6.2f} px")
 
@@ -698,7 +823,8 @@ def check_fit(camera, names, image_size):
             f"{max_rms:.1f}), and {worst_error:.1f} px at the worst point, {names[worst]} (limit "
             f"{max_point_error:.1f}). Check the overlay for misplaced points, starting with that "
             "one, or label more points on both the floor and the front wall. Strong lens "
-            "distortion can also cause this")
+            "distortion can also cause this"
+        )
 
 
 def main(argv=None):
@@ -710,21 +836,39 @@ def main(argv=None):
     """
 
     parser = argparse.ArgumentParser(description=__doc__.strip().split("\n\n")[0])
-    parser.add_argument("a", type=Path, help="camera A (video or image of the empty court)")
-    parser.add_argument("b", type=Path, help="camera B (video or image of the empty court)")
-    parser.add_argument("--time", type=float, default=0.0,
-                        help="moment of a video to label, in seconds (default 0)")
-    parser.add_argument("--tin-height", type=float, default=TIN_HEIGHT,
-                        help="top edge of the tin in metres (default 0.48; 0.43 on pro courts)")
-    parser.add_argument("--out", type=Path, default=Path("out/calibration.json"),
-                        help="JSON file to write (default out/calibration.json)")
+    parser.add_argument(
+        "a", type=Path, help="camera A (video or image of the empty court)"
+    )
+    parser.add_argument(
+        "b", type=Path, help="camera B (video or image of the empty court)"
+    )
+    parser.add_argument(
+        "--time",
+        type=float,
+        default=0.0,
+        help="moment of a video to label, in seconds (default 0)",
+    )
+    parser.add_argument(
+        "--tin-height",
+        type=float,
+        default=TIN_HEIGHT,
+        help="top edge of the tin in metres (default 0.48; 0.43 on pro courts)",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=Path("out/calibration.json"),
+        help="JSON file to write (default out/calibration.json)",
+    )
     args = parser.parse_args(argv)
 
     points = court_points(args.tin_height)
     try:
         # Read both files first, so a bad path does not waste any labelling
-        images = {name: load_frame(path, args.time)
-                  for name, path in (("a", args.a), ("b", args.b))}
+        images = {
+            name: load_frame(path, args.time)
+            for name, path in (("a", args.a), ("b", args.b))
+        }
         args.out.parent.mkdir(parents=True, exist_ok=True)
         cameras = {}
         for name, path in (("a", args.a), ("b", args.b)):
@@ -732,7 +876,9 @@ def main(argv=None):
             clicks = PointPicker(images[name], points, title).run()
             camera, cameras[name] = calibrate_view(path, images[name], clicks, points)
             overlay_path = args.out.with_name(f"{args.out.stem}_{name}.jpg")
-            cv2.imwrite(str(overlay_path), draw_overlay(images[name], camera, clicks, points))
+            cv2.imwrite(
+                str(overlay_path), draw_overlay(images[name], camera, clicks, points)
+            )
             print(f"wrote {overlay_path}")
             # Checked after the overlay is written, because it helps to find a wrong label
             check_fit(camera, list(clicks), images[name].shape[1::-1])

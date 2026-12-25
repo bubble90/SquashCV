@@ -17,7 +17,7 @@ from ball_tracking.geometry import project_to_pixel, sight_line
 from ball_tracking.matcher import BallPair, match_frames
 from ball_tracking.path_filling import fill_path
 
-# Longest time without a pair that is filled in. 
+# Longest time without a pair that is filled in.
 MAX_GAP_SECONDS = 1.0
 
 # A pair is chosen once the path has been followed this much further. It may not be shorter than
