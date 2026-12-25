@@ -66,7 +66,8 @@ def track_video(video_path, with_images, load_model, results):
             image = small_image(frame.image) if with_images else None
             results.put((frame.time_seconds, detections, image))
         results.put(None)
-    except Exception:
+    # Whatever went wrong, the main process has to hear about it
+    except Exception:  # noqa: BLE001
         results.put(traceback.format_exc())
 
 
@@ -112,7 +113,8 @@ def read_results(process, results):
         if result is None:
             return
         if isinstance(result, str):
-            raise RuntimeError(f"A tracking process failed:\n{result}")
+            # The text is the worker's error, not a value of the wrong type
+            raise RuntimeError(f"A tracking process failed:\n{result}")  # noqa: TRY004
         yield result
 
 

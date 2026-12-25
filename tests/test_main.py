@@ -79,6 +79,8 @@ def calibration_of(camera):
 
 def load_white_ball_model():
     from ball_tracking import detector  # noqa: F401  makes ball_net importable
+
+    # isort: split
     from ball_net import encode_heatmap
 
     def run_model(canvases):

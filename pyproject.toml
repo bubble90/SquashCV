@@ -18,6 +18,10 @@ dev = [
     "ruff>=0.17.8",
 ]
 
+[tool.ruff]
+# SquashKit is someone else's code, and its files have recorded checksums
+extend-exclude = ["squashkit"]
+
 [tool.pytest.ini_options]
 # Lets the tests import camera_setup and other folders in the project root
 pythonpath = ["."]

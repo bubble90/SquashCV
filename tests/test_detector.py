@@ -104,7 +104,8 @@ def test_an_error_while_reading_frames_reaches_the_caller():
 
 def test_onnx_is_used_when_core_ml_fails(monkeypatch, capsys):
     def fail():
-        raise Exception("no native library")
+        # A plain Exception, as coremltools raises
+        raise Exception("no native library")  # noqa: TRY002
 
     monkeypatch.setattr(detector, "load_coreml_model", fail)
     monkeypatch.setattr(detector, "load_onnx_model", lambda: "the ONNX model")

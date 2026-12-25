@@ -37,9 +37,8 @@ def load_model():
 
     try:
         run_model = load_coreml_model()
-    except (
-        Exception
-    ) as error:  # coremltools raises plain Exceptions when it cannot load
+    # coremltools raises plain Exceptions when it cannot load
+    except Exception as error:  # noqa: BLE001
         print(f"Ball model: ONNX Runtime, because Core ML failed ({error})", flush=True)
         return load_onnx_model()
     print("Ball model: Core ML", flush=True)

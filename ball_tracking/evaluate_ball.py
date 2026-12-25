@@ -80,13 +80,13 @@ def report(predictions, labels):
         # Also pick each single method's threshold on these same labels, so the
         # pipeline is not flattered by a poor default. "Best" means the most
         # hits minus wrong and false positions, not the most balls found.
-        for name in METHODS:
+        for name, default_threshold in METHODS.items():
 
-            def net_hits(threshold, name=name):
+            def net_hits(threshold, name=name, tolerance=tolerance):
                 counts = score(labels, above(predictions[name], threshold), tolerance)
                 return counts["hit"] - counts["wrong"] - counts["false"]
 
-            best = max((METHODS[name], *SWEEP), key=net_hits)
+            best = max((default_threshold, *SWEEP), key=net_hits)
             rows.append((f"{name} (best: {best})", above(predictions[name], best)))
         rows.append((LINKED, predictions[LINKED]))
         for name, positions in rows:

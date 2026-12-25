@@ -32,6 +32,7 @@ Dependencies: numpy and opencv-python (the headless package may have no window s
 """
 
 import argparse
+import itertools
 import json
 import sys
 from pathlib import Path
@@ -734,7 +735,7 @@ def draw_overlay(image, camera, clicks, points):
         if len(line) < 2:
             continue
         pixels = project(line, camera["K"], camera["R"], camera["t"])
-        for a, b in zip(pixels, pixels[1:]):
+        for a, b in itertools.pairwise(pixels):
             if max(np.abs(a).max(), np.abs(b).max()) < limit:
                 cv2.line(
                     overlay,

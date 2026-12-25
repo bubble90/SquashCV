@@ -8,7 +8,7 @@ SQUASHKIT = PROJECT / "squashkit"
 # SquashKit is a downloaded folder, not an installed package.
 sys.path.insert(0, str(SQUASHKIT))
 
-from pipeline.extract import decode  # noqa: E402
+from pipeline.extract import decode
 
 
 def evaluation_folder(video):
