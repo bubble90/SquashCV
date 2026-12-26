@@ -3,6 +3,7 @@ Track a squash ball in 3D from two recordings of the same court.
 
 Usage: uv run main.py <video A> <video B> [--display] [--calibration out/calibration.json]
        [--offset 28.62]
+       uv run main.py <video A> <video B> --replay
 
 Each video is tracked in its own process. This process matches the two by time, computes the 3D
 positions and writes them to out/<video A>_<video B>/.
@@ -10,8 +11,10 @@ positions and writes them to out/<video A>_<video B>/.
 
 import argparse
 import json
+import shutil
 import signal
 import sys
+import tempfile
 from collections.abc import Iterator
 from multiprocessing import Process
 from multiprocessing.queues import Queue
@@ -22,6 +25,7 @@ from ball_tracking.detections import FrameDetections, confident_pixel
 from ball_tracking.display import Display
 from ball_tracking.evaluation import save_json
 from ball_tracking.geometry import Camera, scaled_camera
+from ball_tracking.replay import FrameRecorder, Replay, frames_path
 from ball_tracking.timed_frames import tracking_size
 from ball_tracking.tracker import BallRow, track_streams
 from ball_tracking.worker import read_results, start_worker, stop_worker
@@ -54,9 +58,23 @@ def main(argv: list[str] | None = None) -> None:
         help="seconds that B started recording before A (negative if A started first), "
         "instead of finding it from the sound",
     )
+    parser.add_argument(
+        "--replay",
+        action="store_true",
+        help="replay the last run of these videos instead of tracking them again",
+    )
     args = parser.parse_args(argv)
     video_paths = {"a": args.a, "b": args.b}
     output_folder = Path("out") / f"{args.a.stem}_{args.b.stem}"
+
+    if args.replay:
+        try:
+            Replay(output_folder).run()
+        except RuntimeError as error:  # nothing to replay
+            sys.exit(f"Error: {error}")
+        except KeyboardInterrupt:  # Ctrl+C quits, like Q
+            pass
+        return
 
     try:
         offset_seconds = args.offset
@@ -71,13 +89,29 @@ def main(argv: list[str] | None = None) -> None:
             video: scaled_camera(calibration[video], tracking_sizes[video][0])
             for video in video_paths
         }
-        rows = track_ball(video_paths, offset_seconds, cameras, args.display)
+        # The frames of the previous run stay until this one has succeeded
+        with tempfile.TemporaryDirectory() as temporary_folder:
+            recorders = {
+                video: FrameRecorder(frames_path(Path(temporary_folder), video))
+                for video in video_paths
+            }
+            rows = track_ball(
+                video_paths, offset_seconds, cameras, recorders, args.display
+            )
+            if not rows:
+                sys.exit("No frames were processed, so nothing was written")
+            if not recorders["b"].frames:
+                sys.exit(f"Error: {args.b} has no frames, so nothing was written")
+            save_results(
+                output_folder,
+                video_paths,
+                offset_seconds,
+                tracking_sizes,
+                rows,
+                recorders,
+            )
     except RuntimeError as error:  # no clear offset, or a worker or FFmpeg failed
         sys.exit(f"Error: {error}")
-
-    if not rows:
-        sys.exit("No frames were processed, so nothing was written")
-    save_results(output_folder, video_paths, offset_seconds, tracking_sizes, rows)
 
 
 def load_calibration(
@@ -116,6 +150,7 @@ def track_ball(
     video_paths: dict[str, Path],
     offset_seconds: float,
     cameras: dict[str, Camera],
+    recorders: dict[str, FrameRecorder],
     with_display: bool,
 ) -> list[BallRow]:
     """
@@ -125,6 +160,7 @@ def track_ball(
     video_paths: (dict) "a" and "b" -> video file
     offset_seconds: (float) time of a sound in B minus its time in A
     cameras: (dict) "a" and "b" -> Camera at tracking resolution
+    recorders: (dict) "a" and "b" -> FrameRecorder, which gets every frame and is closed here
     with_display: (bool) show the tracking in a window
 
     Return:
@@ -136,9 +172,11 @@ def track_ball(
     rows = []
     try:
         for path in video_paths.values():
-            workers.append(start_worker(path, with_images=with_display))
-        detections_a = read_detections(workers[0], "a", 0.0, display)
-        detections_b = read_detections(workers[1], "b", -offset_seconds, display)
+            workers.append(start_worker(path))
+        detections_a = read_detections(workers[0], "a", 0.0, recorders["a"], display)
+        detections_b = read_detections(
+            workers[1], "b", -offset_seconds, recorders["b"], display
+        )
         for row in track_streams(
             detections_a, detections_b, offset_seconds, cameras["a"], cameras["b"]
         ):
@@ -154,6 +192,8 @@ def track_ball(
         # B's worker may still be running even at the normal end, if its video is longer
         for process, _ in workers:
             stop_worker(process)
+        for recorder in recorders.values():
+            recorder.close()
         if display is not None:
             display.close()
     return rows
@@ -163,15 +203,17 @@ def read_detections(
     worker: tuple[Process, Queue],
     video: str,
     clock_shift: float,
+    recorder: FrameRecorder,
     display: Display | None,
 ) -> Iterator[FrameDetections]:
     """
-    Read a worker's results for the tracker, and give the frames to the display.
+    Read a worker's results for the tracker, and give the frames to the recorder and the display.
 
     Arguments:
     worker: (tuple[Process, Queue]) output of start_worker
     video: (str) "a" or "b"
     clock_shift: (float) seconds to add to this video's times to get A's clock
+    recorder: (FrameRecorder) saves the frames for the replay
     display: (Display | None) the window, if there is one
 
     Return:
@@ -179,9 +221,11 @@ def read_detections(
     """
 
     for time_seconds, detections, image in read_results(*worker):
-        if display is not None and image is not None:
-            pixel = confident_pixel(detections)
-            display.add_frame(video, time_seconds + clock_shift, pixel, image)
+        time_in_a = time_seconds + clock_shift
+        pixel = confident_pixel(detections)
+        recorder.add(time_in_a, pixel, image)
+        if display is not None:
+            display.add_frame(video, time_in_a, pixel, image)
         yield FrameDetections(time_seconds, detections)
 
 
@@ -191,9 +235,11 @@ def save_results(
     offset_seconds: float,
     tracking_sizes: dict[str, tuple[int, int]],
     rows: list[BallRow],
+    recorders: dict[str, FrameRecorder],
 ) -> None:
     """
-    Write ball.json, with everything, and ball_xyz.json, with only the 3D positions.
+    Write ball.json, with everything, ball_xyz.json, with only the 3D positions, and the small
+    frames for the replay.
 
     Arguments:
     output_folder: (Path) folder to write to
@@ -201,6 +247,7 @@ def save_results(
     offset_seconds: (float) time of a sound in B minus its time in A
     tracking_sizes: (dict) "a" and "b" -> width and height of the tracked frames
     rows: (list[BallRow]) output of track_ball
+    recorders: (dict) "a" and "b" -> the FrameRecorder that track_ball has filled
     """
 
     results = {
@@ -217,6 +264,7 @@ def save_results(
             }
             for row in rows
         ],
+        "frames": {video: recorder.frames for video, recorder in recorders.items()},
     }
     positions = []
     for row in rows:
@@ -224,8 +272,14 @@ def save_results(
             x, y, z = row.position_m
             positions.append({"t": row.time_seconds, "x": x, "y": y, "z": z})
 
+    output_folder.mkdir(parents=True, exist_ok=True)
+    # In this order, a failure never loses the rows or leaves them with the frames of another run
+    for video in recorders:
+        frames_path(output_folder, video).unlink(missing_ok=True)
     save_json(output_folder / "ball.json", results)
     save_json(output_folder / "ball_xyz.json", positions)
+    for video, recorder in recorders.items():
+        shutil.move(recorder.path, frames_path(output_folder, video))
     print(
         f"Wrote {output_folder}: {len(rows)} frames, {len(positions)} with a 3D position"
     )

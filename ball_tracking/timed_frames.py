@@ -8,6 +8,7 @@ frames. The frames that are kept keep their own real times.
 
 import json
 import subprocess
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,9 @@ TRACKING_LONG_SIDE = 1920
 
 # Frame rate the ball model was made for
 TRACKING_FPS = 30
+
+# How much of FFmpeg's messages to show when it fails, in characters
+MAX_MESSAGE_LENGTH = 2000
 
 
 @dataclass(frozen=True)
@@ -129,15 +133,20 @@ def read_frames(video_path: Path) -> Iterator[TimedFrame]:
     command = ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(video_path)]
     command += ["-map", "0:v:0", "-vf", f"scale={width}:{height}:flags=area"]
     command += ["-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
-    # FFmpeg's own error messages go straight to the terminal
-    ffmpeg = subprocess.Popen(command, stdout=subprocess.PIPE)
+    # FFmpeg also reports harmless things, such as frames with almost the same time, or that it was
+    # stopped before the end. Its messages are only shown if frames are missing.
+    messages = tempfile.TemporaryFile()  # noqa: SIM115  closed below
+    ffmpeg = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=messages)
     assert ffmpeg.stdout is not None  # because of PIPE
     try:
         for index, time_seconds in enumerate(times):
             pixels = ffmpeg.stdout.read(width * height * 3)
             if len(pixels) < width * height * 3:
+                ffmpeg.wait()  # so all its messages are there
+                messages.seek(0)
                 raise RuntimeError(
-                    f"{video_path}: FFmpeg gave {index} frames for {len(times)} timestamps"
+                    f"{video_path}: FFmpeg gave {index} frames for {len(times)} timestamps\n"
+                    + messages.read().decode(errors="replace")[-MAX_MESSAGE_LENGTH:]
                 )
             # Skipped here and not in FFmpeg, so the check above still covers every frame
             if index % step == 0:
@@ -152,3 +161,4 @@ def read_frames(video_path: Path) -> Iterator[TimedFrame]:
         ffmpeg.kill()
         ffmpeg.stdout.close()
         ffmpeg.wait()
+        messages.close()

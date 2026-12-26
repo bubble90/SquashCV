@@ -22,13 +22,12 @@ from ball_tracking.timed_frames import read_frames
 # About two seconds of video
 MAX_QUEUED_RESULTS = 60
 
-# Width of the small frames for the display, in pixels
+# Width of the small frames for the display and the replay, in pixels
 DISPLAY_FRAME_WIDTH = 640
 
 
 def start_worker(
     video_path: Path,
-    with_images: bool,
     load_model: Callable[[], detector.BallModel] = detector.load_model,
 ) -> tuple[Process, Queue]:
     """
@@ -36,7 +35,6 @@ def start_worker(
 
     Arguments:
     video_path: (Path) video file
-    with_images: (bool) also send a small copy of every frame, for the display
     load_model: (Callable) loads the ball model. Tests replace it with a fake one.
 
     Return:
@@ -47,7 +45,7 @@ def start_worker(
     # A daemon process is stopped if the main process ends without calling stop_worker
     process = Process(
         target=track_video,
-        args=(video_path, with_images, load_model, results),
+        args=(video_path, load_model, results),
         daemon=True,
     )
     process.start()
@@ -59,7 +57,6 @@ def start_worker(
 
 def track_video(
     video_path: Path,
-    with_images: bool,
     load_model: Callable[[], detector.BallModel],
     results: Queue,
 ) -> None:
@@ -67,7 +64,7 @@ def track_video(
     Track the ball through one video. This is what the worker process runs.
 
     Arguments:
-    video_path, with_images, load_model: see start_worker
+    video_path, load_model: see start_worker
     results: (Queue) gets a (time, detections, image) tuple per frame, then None at the end of the
         video. If something fails it gets the error as text instead.
     """
@@ -78,8 +75,7 @@ def track_video(
         for frame, detections in detector.find_ball(
             read_frames(video_path), load_model()
         ):
-            image = small_image(frame.image) if with_images else None
-            results.put((frame.time_seconds, detections, image))
+            results.put((frame.time_seconds, detections, small_image(frame.image)))
         results.put(None)
     # Whatever went wrong, the main process has to hear about it
     except Exception:  # noqa: BLE001
@@ -88,7 +84,7 @@ def track_video(
 
 def small_image(image: np.ndarray) -> np.ndarray:
     """
-    Shrink a frame for the display.
+    Shrink a frame for the display and the replay.
 
     Arguments:
     image: (np.ndarray) RGB frame
@@ -106,7 +102,7 @@ def small_image(image: np.ndarray) -> np.ndarray:
 
 def read_results(
     process: Process, results: Queue
-) -> Iterator[tuple[float, tuple[Detection, ...], np.ndarray | None]]:
+) -> Iterator[tuple[float, tuple[Detection, ...], np.ndarray]]:
     """
     Read a worker's results in the main process, waiting for each one.
     Raises RuntimeError if the worker failed or stopped without finishing.
@@ -116,7 +112,7 @@ def read_results(
     results: (Queue) its results
 
     Return:
-    (Iterator[tuple]) time in seconds, tuple of Detection, and small image or None
+    (Iterator[tuple]) time in seconds, tuple of Detection, and small image
     """
 
     while True:

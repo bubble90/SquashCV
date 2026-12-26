@@ -6,7 +6,7 @@ the right are the two videos, A above B, with the ball marked in each.
 
 import math
 from collections import deque
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 import cv2
@@ -82,11 +82,9 @@ class Display:
             "a": deque(maxlen=MAX_WAITING_FRAMES),
             "b": deque(maxlen=MAX_WAITING_FRAMES),
         }
-        # Ball positions of the latest rows, None where there was no ball
-        self.court_trail: deque[tuple[float, float, float] | None] = deque(
-            maxlen=TRAIL_ROWS
-        )
-        self.video_trails: dict[str, deque[tuple[float, float] | None]] = {
+        # The latest rows, and the detected ball in each video at those moments
+        self.rows: deque[BallRow] = deque(maxlen=TRAIL_ROWS)
+        self.detected_pixels: dict[str, deque[tuple[float, float] | None]] = {
             "a": deque(maxlen=TRAIL_ROWS),
             "b": deque(maxlen=TRAIL_ROWS),
         }
@@ -123,27 +121,15 @@ class Display:
         (np.ndarray) BGR image of the whole window
         """
 
-        self.court_trail.append(row.position_m)
-        court = draw_court(self.empty_court, self.view_camera, self.court_trail)
-        left = np.vstack((court, draw_position_text(row.position_m)))
-
-        video_views = []
-        for video, matched_pixel in (("a", row.pixel_a), ("b", row.pixel_b)):
-            frame = nearest_frame(self.waiting_frames[video], row.time_seconds)
-            detected_pixel = None if frame is None else frame.pixel
-            # The tracker knows better which detection is the ball, if it has a position
-            pixel = detected_pixel if row.position_m is None else matched_pixel
-            # Orange where the detector missed the ball and the tracker estimated it
-            missed = row.status == INTERPOLATED and (
-                detected_pixel is None
-                or matched_pixel is None
-                or math.dist(detected_pixel, matched_pixel) > SAME_BALL_PIXELS
-            )
-            colour = ORANGE if missed else YELLOW
-            self.video_trails[video].append(pixel)
-            video_views.append(draw_video(frame, self.video_trails[video], colour))
-
-        return np.hstack((left, np.vstack(video_views)))
+        self.rows.append(row)
+        images = {}
+        for video, frames in self.waiting_frames.items():
+            frame = nearest_frame(frames, row.time_seconds)
+            self.detected_pixels[video].append(None if frame is None else frame.pixel)
+            images[video] = None if frame is None else frame.image
+        return draw_window(
+            self.empty_court, self.view_camera, self.rows, self.detected_pixels, images
+        )
 
     def show_row(self, row: BallRow) -> bool:
         """
@@ -192,11 +178,58 @@ def nearest_frame(
     return nearest
 
 
+def draw_window(
+    empty_court: np.ndarray,
+    camera: dict[str, np.ndarray],
+    rows: Sequence[BallRow],
+    detected_pixels: Mapping[str, Sequence[tuple[float, float] | None]],
+    images: Mapping[str, np.ndarray | None],
+) -> np.ndarray:
+    """
+    Draw the whole window for the last of some rows.
+
+    Arguments:
+    empty_court: (np.ndarray) output of draw_empty_court
+    camera: (dict) output of court_view_camera
+    rows: (Sequence[BallRow]) the row to draw, after those that make up the trail
+    detected_pixels: (Mapping) "a" and "b" -> the detected ball for every row, None if missing
+    images: (Mapping) "a" and "b" -> small BGR frame for the last row, None if there is none
+
+    Return:
+    (np.ndarray) BGR image
+    """
+
+    row = rows[-1]
+    court = draw_court(empty_court, camera, [row.position_m for row in rows])
+    left = np.vstack((court, draw_position_text(row.position_m)))
+
+    video_views = []
+    for video in ("a", "b"):
+        # The tracker knows better which detection is the ball, if it has a position
+        trail = [
+            detected_pixel
+            if row.position_m is None
+            else (row.pixel_a if video == "a" else row.pixel_b)
+            for row, detected_pixel in zip(rows, detected_pixels[video])
+        ]
+        detected_pixel, shown_pixel = detected_pixels[video][-1], trail[-1]
+        # Orange where the detector missed the ball and the tracker estimated it
+        missed = row.status == INTERPOLATED and (
+            detected_pixel is None
+            or shown_pixel is None
+            or math.dist(detected_pixel, shown_pixel) > SAME_BALL_PIXELS
+        )
+        colour = ORANGE if missed else YELLOW
+        video_views.append(draw_video(images[video], trail, colour))
+
+    return np.hstack((left, np.vstack(video_views)))
+
+
 # Videos
 
 
 def draw_video(
-    frame: VideoFrame | None,
+    image: np.ndarray | None,
     trail: Iterable[tuple[float, float] | None],
     colour: tuple[int, int, int],
 ) -> np.ndarray:
@@ -204,7 +237,7 @@ def draw_video(
     Draw one video frame with its ball.
 
     Arguments:
-    frame: (VideoFrame | None) the frame, or None to leave the picture black
+    image: (np.ndarray | None) small BGR frame, or None to leave the picture black
     trail: (Iterable) ball pixels at tracking resolution, the current one last, None if missing
     colour: (tuple) colour of the current ball
 
@@ -214,16 +247,16 @@ def draw_video(
 
     view_width, view_height = VIDEO_VIEW_SIZE
     view = np.zeros((view_height, view_width, 3), np.uint8)
-    if frame is None:
+    if image is None:
         return view
 
     # Fit the whole frame, which matters for videos filmed upright
-    height, width = frame.image.shape[:2]
+    height, width = image.shape[:2]
     scale = min(view_width / width, view_height / height)
     width, height = round(width * scale), round(height * scale)
     left, top = (view_width - width) // 2, (view_height - height) // 2
     view[top : top + height, left : left + width] = cv2.resize(
-        frame.image, (width, height), interpolation=cv2.INTER_AREA
+        image, (width, height), interpolation=cv2.INTER_AREA
     )
 
     tracking_scale = max(width, height) / TRACKING_LONG_SIDE

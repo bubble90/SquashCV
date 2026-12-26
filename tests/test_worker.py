@@ -50,25 +50,19 @@ def video(tmp_path_factory):
 
 
 def test_two_workers_send_every_tracked_frame_in_order(video):
-    workers = [
-        start_worker(video, with_images, load_fake_model)
-        for with_images in (False, True)
-    ]
+    workers = [start_worker(video, load_fake_model) for _ in range(2)]
     try:
-        without_images, with_images = (list(read_results(*each)) for each in workers)
+        both_results = [list(read_results(*each)) for each in workers]
     finally:
         for process, _ in workers:
             stop_worker(process)
-    for results in (without_images, with_images):
+    for results in both_results:
         assert [time_seconds for time_seconds, _, _ in results] == frame_times(video)[
             ::2
         ]  # recorded at 60 fps
-        for _, (detection,), _ in results:
+        for _, (detection,), image in results:
             assert detection.pixel == pytest.approx((962, 541), abs=1)
-    assert all(image is None for _, _, image in without_images)
-    for _, _, image in with_images:
-        assert image is not None
-        assert image.shape == (360, 640, 3)
+            assert image.shape == (360, 640, 3)
 
 
 def test_small_images_are_in_opencv_colour_order():
@@ -87,7 +81,7 @@ def test_small_images_are_in_opencv_colour_order():
 def test_a_worker_that_fails_raises_its_error_in_the_main_process(
     video, load_model, message
 ):
-    process, results = start_worker(video, False, load_model)
+    process, results = start_worker(video, load_model)
     try:
         with pytest.raises(RuntimeError, match=message):
             list(read_results(process, results))
@@ -103,7 +97,7 @@ def wait_until_full(results):
 
 
 def test_a_worker_waits_when_its_results_are_not_read_and_can_be_stopped(video):
-    process, results = start_worker(video, False, load_fake_model)
+    process, results = start_worker(video, load_fake_model)
     wait_until_full(results)
     assert process.is_alive()
     began = time.perf_counter()
@@ -113,7 +107,7 @@ def test_a_worker_waits_when_its_results_are_not_read_and_can_be_stopped(video):
 
 
 def test_a_worker_killed_while_sending_an_image_does_not_hang_the_main_process(video):
-    process, results = start_worker(video, True, load_fake_model)
+    process, results = start_worker(video, load_fake_model)
     wait_until_full(results)
     process.kill()
     errors = []

@@ -140,3 +140,20 @@ def test_a_video_without_audio_is_refused(video, tmp_path):
     subprocess.run(command, check=True)
     with pytest.raises(ValueError, match="no audio"):
         frame_times(silent)
+
+
+def test_ffmpeg_is_silent_when_reading_stops_early(video, capfd):
+    for _ in read_frames(video):
+        break
+    assert capfd.readouterr().err == ""
+
+
+def test_the_messages_of_ffmpeg_are_shown_when_it_fails(video, monkeypatch, tmp_path):
+    times, size = frame_times(video), timed_frames.tracking_size(video)
+    broken = tmp_path / "broken.mov"
+    broken.write_bytes(b"not a video")
+    monkeypatch.setattr(timed_frames, "frame_times", lambda _: times)
+    monkeypatch.setattr(timed_frames, "tracking_size", lambda _: size)
+    with pytest.raises(RuntimeError, match="gave 0 frames") as error:
+        list(read_frames(broken))
+    assert "Invalid data" in str(error.value)

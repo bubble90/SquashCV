@@ -9,6 +9,7 @@ import multiprocessing
 import signal
 import subprocess
 from functools import partial
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -18,7 +19,9 @@ from test_stereo import CAMERA_A, CAMERA_B, lob, pixel_of
 
 import main
 from ball_tracking.display import Display
+from ball_tracking.replay import Replay
 from ball_tracking.timed_frames import TRACKING_LONG_SIDE, frame_times
+from ball_tracking.tracker import BallRow
 from ball_tracking.worker import start_worker
 
 VIDEO_WIDTH, VIDEO_HEIGHT = 640, 360
@@ -213,6 +216,9 @@ def test_ctrl_c_saves_the_rows_so_far(run_main, monkeypatch):
     folder = run_main()
     assert len(read_json(folder / "ball.json")["rows"]) == 45
     assert (folder / "ball_xyz.json").is_file()
+    player = Replay(folder)
+    player.go_to(44)
+    assert player.draw()[:, 800:].any()
 
 
 def test_ctrl_c_while_stopping_does_not_lose_the_rows(run_main, monkeypatch):
@@ -230,7 +236,7 @@ def test_ctrl_c_while_stopping_does_not_lose_the_rows(run_main, monkeypatch):
 def test_the_display_gets_every_row_and_quitting_it_saves_the_rows_so_far(
     run_main, monkeypatch
 ):
-    shown_rows = []
+    shown_rows, views = [], []
 
     class DisplayWithoutWindow(Display):
         def show_row(self, row):
@@ -239,6 +245,7 @@ def test_the_display_gets_every_row_and_quitting_it_saves_the_rows_so_far(
             assert view.shape == (720, 1440, 3)
             # Both videos have a frame at this moment, so neither view is black
             assert view[10, 810].any() and view[370, 810].any()
+            views.append(view)
             return len(shown_rows) < 50
 
         def close(self):
@@ -248,6 +255,15 @@ def test_the_display_gets_every_row_and_quitting_it_saves_the_rows_so_far(
     folder = run_main("--display")
     assert len(shown_rows) == 50
     assert len(read_json(folder / "ball.json")["rows"]) == 50
+
+    # The replay shows the same, also after a jump. The text below the court is left out,
+    # because only the replay shows the time there.
+    player = Replay(folder)
+    for index in (0, 49, 35, 36):
+        player.go_to(index)
+        difference = cv2.absdiff(player.draw(), views[index])
+        assert not difference[:660, :800].any()
+        assert difference[:, 800:].mean() < 3  # the saved frames are compressed
 
 
 def test_a_failing_worker_stops_the_program_with_its_error(run_main, tmp_path):
@@ -271,6 +287,39 @@ def test_a_worker_that_fails_later_does_not_leave_partial_results(
     with pytest.raises(SystemExit, match="the model stopped working"):
         run_main(load_model=load_model_that_fails_later)
     assert rows
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_failed_run_keeps_the_files_of_the_previous_one(run_main):
+    folder = run_main()
+    before = {path.name: path.read_bytes() for path in folder.iterdir()}
+    assert {"ball.json", "frames_a.mp4", "frames_b.mp4"} <= before.keys()
+    with pytest.raises(SystemExit, match="the model stopped working"):
+        run_main(load_model=load_model_that_fails_later)
+    assert {path.name: path.read_bytes() for path in folder.iterdir()} == before
+
+
+def test_a_failure_while_saving_keeps_the_rows_but_not_the_old_frames(
+    run_main, monkeypatch
+):
+    run_main()
+
+    def failing_move(source, target):
+        raise OSError("the disk is full")
+
+    monkeypatch.setattr(main.shutil, "move", failing_move)
+    with pytest.raises(OSError, match="the disk is full"):
+        run_main("--offset", "-0.25")
+    folder = Path("out/left_right")
+    assert read_json(folder / "ball.json")["offset_seconds"] == -0.25
+    with pytest.raises(RuntimeError, match="could not read"):
+        Replay(folder)
+
+
+def test_a_second_video_without_frames_is_refused(run_main, monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "track_ball", lambda *_: [BallRow(0.0)])
+    with pytest.raises(SystemExit, match="right.mov has no frames"):
+        run_main()
     assert not (tmp_path / "out").exists()
 
 
