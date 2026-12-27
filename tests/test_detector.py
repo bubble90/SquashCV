@@ -58,7 +58,7 @@ def test_every_frame_gets_a_heatmap_with_its_neighbours_in_view(
     assert frames_returned == list(range(frame_count))
 
 
-def test_heatmaps_are_matched_to_their_own_frames_in_frame_pixels():
+def test_heatmaps_are_matched_to_their_own_frames_in_tracking_pixels():
     def run_model(canvases):
         return np.array(
             [
@@ -69,21 +69,21 @@ def test_heatmaps_are_matched_to_their_own_frames_in_frame_pixels():
 
     results = find_ball(numbered_frames(6), run_model)
     pixels = [detections[0].pixel for _, detections in results]
-    # Two canvas pixels per cell, then a 160-wide frame on a 960-wide canvas with a 2-row border
-    expected = [((30 * i + 60.5) * 2 / 6, (100.5 * 2 - 2) / 6) for i in range(6)]
+    # Two canvas pixels per cell and a 2-row border. The canvas is 960 wide, half of 1920.
+    expected = [((30 * i + 60.5) * 2 * 2, (100.5 * 2 - 2) * 2) for i in range(6)]
     np.testing.assert_allclose(pixels, expected, atol=0.01)
 
 
 def test_all_detections_above_the_limit_are_given_strongest_first():
-    image = np.zeros((544, 960, 3), np.uint8)
+    image = np.zeros((544, 960, 3), np.uint8)  # positions are for twice this size
     weak, strong, too_weak = (
         heatmap_with_peak(row, row, score)
         for row, score in ((150, 0.3), (50, 0.9), (100, MIN_SCORE - 0.01))
     )
     first, second = detector.read_detections(weak + strong + too_weak, image)
-    assert first.pixel == pytest.approx((101, 101), abs=0.1)
+    assert first.pixel == pytest.approx((202, 202), abs=0.2)
     assert first.score == pytest.approx(0.9, abs=0.01)
-    assert second.pixel == pytest.approx((301, 301), abs=0.1)
+    assert second.pixel == pytest.approx((602, 602), abs=0.2)
     assert detector.read_detections(np.zeros((272, 480), np.float32), image) == ()
 
 

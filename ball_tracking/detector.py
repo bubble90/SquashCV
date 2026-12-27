@@ -12,7 +12,7 @@ from PIL import Image
 
 from ball_tracking.detections import Detection
 from ball_tracking.frames import SQUASHKIT
-from ball_tracking.timed_frames import TimedFrame
+from ball_tracking.timed_frames import TRACKING_LONG_SIDE, TimedFrame
 
 # isort: split
 # SquashKit modules, which can only be imported after ball_tracking.frames
@@ -156,12 +156,14 @@ def read_detections(heatmap: np.ndarray, image: np.ndarray) -> tuple[Detection, 
     image: (np.ndarray) that frame
 
     Return:
-    (tuple[Detection, ...]) those of at least MIN_SCORE, strongest first, in pixels of the frame
+    (tuple[Detection, ...]) those of at least MIN_SCORE, strongest first, in pixels of a frame with
+        TRACKING_LONG_SIDE
     """
 
     height, width = image.shape[:2]
+    tracking_scale = TRACKING_LONG_SIDE / max(height, width)
     kept = []
-    for x, y, score in peaks(heatmap, width, height):
+    for x, y, score in peaks(heatmap, width * tracking_scale, height * tracking_scale):
         if score >= MIN_SCORE:
             kept.append(Detection((x, y), score))
     return tuple(kept)
