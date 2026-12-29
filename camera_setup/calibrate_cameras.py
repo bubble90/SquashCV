@@ -18,11 +18,8 @@ Points that are out of view can be skipped.
 Left and right are always as seen by a player facing the front wall.
 
 Method, for each camera:
-    1. DLT finds the 3x4 projection matrix, which is split into K, R and t.
-    2. K is simplified to one focal length with the principal point at the image centre.
-       A full K from a few hand clicks is too sensitive to click error to be useful.
-    3. solvePnP finds R and t for that K. The focal length is then adjusted, solving PnP
-       each time, to give the smallest reprojection error.
+    1. DLT finds the 3x4 projection matrix that fits the labelled points best.
+    2. An RQ decomposition splits it into K, R and t.
 
 World frame, in metres and right-handed: the origin is the back-left floor corner, x points
 to the right wall, y to the front wall and z up. A world point X maps to the camera as
@@ -670,79 +667,27 @@ def rms_error(
     return float(np.sqrt((residuals**2).sum(axis=1).mean()))
 
 
-def solve_pnp(
-    world: np.ndarray, pixels: np.ndarray, k: np.ndarray
-) -> tuple[np.ndarray, np.ndarray] | None:
+def calibrate(world: np.ndarray, pixels: np.ndarray) -> dict[str, Any]:
     """
-    Find the camera pose for a known K.
-
-    Return:
-    (tuple) R (3 x 3) and t (3,), or None if no pose puts the court in front of the camera
-    """
-
-    found, rvec, tvec = cv2.solvePnP(world, pixels, k, None, flags=cv2.SOLVEPNP_SQPNP)
-    if not found:
-        return None
-    rvec, tvec = cv2.solvePnPRefineLM(world, pixels, k, None, rvec, tvec)
-    rotation, translation = cv2.Rodrigues(rvec)[0], tvec.ravel()
-    if np.any(world @ rotation[2] + translation[2] <= 0):
-        return None
-    return rotation, translation
-
-
-def calibrate(
-    world: np.ndarray, pixels: np.ndarray, image_size: tuple[int, int]
-) -> dict[str, Any]:
-    """
-    Find K, R and t of one camera with DLT followed by solvePnP.
+    Find K, R and t of one camera with DLT followed by an RQ decomposition.
 
     Arguments:
     world: (np.ndarray) N x 3 court points in metres
     pixels: (np.ndarray) N x 2 labelled image points
-    image_size: (tuple) image width and height in pixels
 
     Return:
-    (dict) K, R, t, rms_px, errors_px (one per point), and the unsimplified DLT result as
-    dlt_K and dlt_rms_px
+    (dict) K, R, t, rms_px and errors_px (one per point)
     """
 
-    dlt_k, dlt_rotation, dlt_translation = decompose_projection(
-        solve_dlt(world, pixels)
-    )
-    width, height = image_size
-
-    def intrinsics(focal: float) -> np.ndarray:
-        return np.array(
-            [[focal, 0, (width - 1) / 2], [0, focal, (height - 1) / 2], [0, 0, 1.0]]
-        )
-
-    def pnp_error(log_focal: float) -> float:
-        k = intrinsics(np.exp(log_focal))
-        pose = solve_pnp(world, pixels, k)
-        return np.inf if pose is None else rms_error(world, pixels, k, *pose)
-
-    # Search around the DLT focal length: a coarse sweep, then finer ones around the best value
-    centre = np.log(np.sqrt(dlt_k[0, 0] * dlt_k[1, 1]))
-    half_range = np.log(4)
-    for _ in range(6):
-        candidates = np.linspace(centre - half_range, centre + half_range, 41)
-        centre = candidates[np.argmin([pnp_error(c) for c in candidates])]
-        half_range /= 10
-
-    k = intrinsics(np.exp(centre))
-    pose = solve_pnp(world, pixels, k)
-    if pose is None:
-        raise CalibrationError(
-            "solvePnP found no valid pose: check the labelled points"
-        )
+    k, rotation, translation = decompose_projection(solve_dlt(world, pixels))
     return {
         "K": k,
-        "R": pose[0],
-        "t": pose[1],
-        "rms_px": rms_error(world, pixels, k, *pose),
-        "errors_px": np.linalg.norm(project(world, k, *pose) - pixels, axis=1),
-        "dlt_K": dlt_k,
-        "dlt_rms_px": rms_error(world, pixels, dlt_k, dlt_rotation, dlt_translation),
+        "R": rotation,
+        "t": translation,
+        "rms_px": rms_error(world, pixels, k, rotation, translation),
+        "errors_px": np.linalg.norm(
+            project(world, k, rotation, translation) - pixels, axis=1
+        ),
     }
 
 
@@ -839,17 +784,14 @@ def calibrate_view(
     world = np.array([points[name][1] for name in names], dtype=float).reshape(-1, 3)
     pixels = np.array([clicks[name] for name in names], dtype=float).reshape(-1, 2)
     height, width = image.shape[:2]
-    camera = calibrate(world, pixels, (width, height))
+    camera = calibrate(world, pixels)
     position = -camera["R"].T @ camera["t"]
 
     print(f"\n{file_path} ({width} x {height})")
     with np.printoptions(precision=4, suppress=True):
         print(f"K =\n{camera['K']}\nR =\n{camera['R']}\nt = {camera['t']}")
         print(f"camera position (m) = {position}")
-    print(
-        f"reprojection error: {camera['rms_px']:.2f} px RMS "
-        f"(DLT alone: {camera['dlt_rms_px']:.2f} px)"
-    )
+    print(f"reprojection error: {camera['rms_px']:.2f} px RMS")
     for name, error in zip(names, camera["errors_px"]):
         print(f"  {name:20s} {error:6.2f} px")
 
@@ -861,8 +803,6 @@ def calibrate_view(
         "t": camera["t"].tolist(),
         "position_m": position.tolist(),
         "rms_px": camera["rms_px"],
-        "dlt_K": camera["dlt_K"].tolist(),
-        "dlt_rms_px": camera["dlt_rms_px"],
         "labels_px": {name: list(pixel) for name, pixel in clicks.items()},
     }
 
