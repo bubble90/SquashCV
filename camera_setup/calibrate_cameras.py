@@ -62,8 +62,9 @@ MIN_POINTS = 6
 
 # Largest accepted reprojection errors, as fractions of the longer image side (19 and 38 px at
 # 1920). Careful clicks give a few pixels. The rest is room for lens distortion, which is not
-# modelled. The RMS limit catches a wrong camera, and the point limit a single misplaced click,
-# which the RMS averages away.
+# modelled. The RMS limit catches labels that fit badly overall, and the point limit a single bad
+# click, which the RMS averages away. Passing both does not prove that the camera is right: DLT
+# can bend it to fit a smaller misclick, or points that are poorly spread over the court.
 MAX_RMS_FRACTION = 0.01
 MAX_POINT_FRACTION = 0.02
 

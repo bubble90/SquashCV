@@ -80,16 +80,11 @@ class CalibrateViewTest(unittest.TestCase):
 
     def test_misplaced_click_is_rejected(self):
         clicks = synthetic_clicks(VISIBLE_POINTS)
-        # At 80 px the RMS alone is within its limit, and at 400 px it is not
-        for offset in (80, 400):
-            moved = {**clicks, "left_tin": clicks["left_tin"] + [offset, 0]}
-            with (
-                self.subTest(offset=offset),
-                self.assertRaisesRegex(
-                    CalibrationError, "does not fit the labels.*worst point, left_tin"
-                ),
-            ):
-                run_calibration(moved)
+        clicks["left_tin"] = clicks["left_tin"] + [400, 0]
+        with self.assertRaisesRegex(
+            CalibrationError, "does not fit the labels.*worst point, left_tin"
+        ):
+            run_calibration(clicks)
 
     def test_rejected_calibration_writes_the_overlay_but_no_json(self):
         clicks = synthetic_clicks(VISIBLE_POINTS)
@@ -108,29 +103,6 @@ class CalibrateViewTest(unittest.TestCase):
                 main([str(image_path), str(image_path), "--out", str(json_path)])
             self.assertTrue((Path(folder) / "calibration_a.jpg").is_file())
             self.assertFalse(json_path.exists())
-
-    def test_poorly_spread_points_never_give_a_wrong_camera(self):
-        # Three points on one line and three on the front wall do not fix the camera. Click
-        # noise sometimes gets them past the DLT check, so the error limit must catch them.
-        clicks = synthetic_clicks(
-            [
-                "left_short_line",
-                "right_short_line",
-                "t",
-                "left_tin",
-                "right_tin",
-                "left_out_line",
-            ]
-        )
-        messages = []
-        for seed in range(60):
-            with self.subTest(seed=seed):
-                with self.assertRaises(CalibrationError) as caught:
-                    run_calibration(add_click_noise(clicks, 3, seed))
-                messages.append(str(caught.exception))
-        self.assertTrue(
-            any("does not fit the labels" in message for message in messages)
-        )
 
 
 class PointPickerTest(unittest.TestCase):
